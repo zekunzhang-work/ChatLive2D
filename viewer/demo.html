@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>互动建站助手 Demo</title>
+    <!-- Live2D dependencies must be loaded globally -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/5.3.12/pixi.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/live2dcubismcore@1.0.2/live2dcubismcore.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js"></script>
+    
+    <!-- React, ReactDOM, sonner and goey-toast using import maps -->
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18.2.0",
+            "react/jsx-runtime": "https://esm.sh/react@18.2.0/jsx-runtime",
+            "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+            "framer-motion": "https://esm.sh/framer-motion@10.16.4",
+            "goey-toast": "https://esm.sh/goey-toast@0.4.0?external=react,framer-motion"
+        }
+    }
+    </script>
+    <style>
+        /* ═══════════════════════════════════════════════════════════════════
+         * UI MOTION STORYBOARD（Interface Craft — 与 viewer/index.html 同一套命名）
+         *
+         *   0ms   页面挂载：iframe 底图 + overlay 静止
+         *   —     Live2D 由模块脚本初始化（无 CSS 过渡）
+         *   —     goey-toast 锚点由 --demo-toaster-bottom / --demo-toaster-right 控制
+         * 调参：只改下方 :root，勿在 JSX 里写死 px（Toaster 除外已接 var）
+         * ═══════════════════════════════════════════════════════════════════ */
+        :root {
+            /* TIMING（秒） */
+            --ui-t-micro: 0.2s;
+            --ui-t-reveal: 0.28s;
+            --ui-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+            --ui-spring-soft: cubic-bezier(0.34, 1.15, 0.64, 1);
+            /* 字阶 */
+            --ui-font-body: 14px;
+            --ui-font-chat: 14px;
+            --ui-font-meta: 13px;
+            /* 间距 4px 栅格 */
+            --ui-space-1: 4px;
+            --ui-space-2: 8px;
+            --ui-space-3: 12px;
+            --ui-space-4: 16px;
+            --ui-space-5: 20px;
+            --ui-space-6: 24px;
+            --ui-space-8: 32px;
+            /* 色彩（与主 viewer 对齐） */
+            --accent: #5b5cf0;
+            --accent-muted: rgba(91, 92, 240, 0.18);
+            --ui-text: #0f172a;
+            --ui-text-secondary: #64748b;
+            --ui-border: rgba(15, 23, 42, 0.1);
+            --ui-surface-elevated: rgba(255, 255, 255, 0.95);
+            --ui-shadow: 0 4px 24px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+            --ui-ring: 0 0 0 3px var(--accent-muted);
+            /* 布局：数字人容器（唯一尺寸源） */
+            --demo-avatar-bottom: 20px;
+            --demo-avatar-right: 30px;
+            --demo-avatar-w: 380px;
+            --demo-avatar-h: 550px;
+            --demo-canvas-reserve: 60px; /* 底部留给输入条 */
+            --demo-chat-panel-w: 320px;
+            --demo-chat-radius: 25px;
+            /* goey-toast 锚点（原 magic number 收口） */
+            --demo-toaster-bottom: 560px;
+            --demo-toaster-right: 50px;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", system-ui, sans-serif;
+            font-size: var(--ui-font-body);
+            height: 100vh;
+            overflow: hidden;
+            color: var(--ui-text);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        #bg-iframe {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            border: none;
+            z-index: 0;
+        }
+
+        .overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.1);
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        #avatar-container {
+            position: fixed;
+            bottom: var(--demo-avatar-bottom);
+            right: var(--demo-avatar-right);
+            width: var(--demo-avatar-w);
+            height: var(--demo-avatar-h);
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        #avatar-canvas {
+            position: absolute;
+            bottom: var(--demo-canvas-reserve);
+            left: 0;
+            width: 100%;
+            height: calc(100% - var(--demo-canvas-reserve));
+            pointer-events: auto;
+        }
+
+        .chat-panel {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(var(--demo-chat-panel-w), calc(100% - var(--ui-space-4)));
+            max-width: calc(100% - var(--ui-space-4));
+            background: var(--ui-surface-elevated);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--ui-border);
+            padding: var(--ui-space-2) var(--ui-space-3);
+            border-radius: var(--demo-chat-radius);
+            box-shadow: var(--ui-shadow);
+            display: flex;
+            align-items: center;
+            gap: var(--ui-space-2);
+            pointer-events: auto;
+            transition: box-shadow var(--ui-t-reveal) var(--ui-ease-standard);
+        }
+        .chat-panel:focus-within {
+            box-shadow: var(--ui-shadow), 0 0 0 1px rgba(91, 92, 240, 0.12);
+        }
+
+        .chat-panel input {
+            flex: 1;
+            min-width: 0;
+            border: none;
+            background: transparent;
+            outline: none;
+            font-size: var(--ui-font-chat);
+            color: var(--ui-text);
+        }
+        .chat-panel input::placeholder {
+            color: var(--ui-text-secondary);
+        }
+
+        .chat-panel button {
+            flex-shrink: 0;
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            border-radius: 50%;
+            width: 36px;
+            height: 36px;
+            font-size: var(--ui-font-meta);
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: filter var(--ui-t-micro) var(--ui-ease-standard), transform var(--ui-t-micro) var(--ui-spring-soft);
+        }
+        .chat-panel button:hover {
+            filter: brightness(1.06);
+        }
+        .chat-panel button:active {
+            transform: scale(0.96);
+        }
+        .chat-panel button:focus-visible {
+            box-shadow: var(--ui-ring);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .chat-panel,
+            .chat-panel button {
+                transition: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 真实网站背景 (这里随便放了一个页面) -->
+    <iframe id="bg-iframe" src="https://zh.wikipedia.org/wiki/Live2D"></iframe>
+    <div class="overlay"></div>
+
+    <!-- React 挂载点 -->
+    <div id="root"></div>
+
+    <script type="module">
+        import React, { useEffect, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { GoeyToaster as Toaster, goeyToast as toast } from 'goey-toast';
+
+        /* ─────────────────────────────────────────────────────────
+         * ANIMATION / LAYOUT STORYBOARD（Interface Craft · JS 侧）
+         *
+         *   0ms   Live2D mount → 首次 toast（见 useEffect）
+         *   —     随机回复仅调 motion + toast，无 staged CSS
+         * 与 :root 中 --demo-* 对齐；改 toast 位置只动 CSS 变量
+         * ───────────────────────────────────────────────────────── */
+
+        const LAYOUT = {
+            live2dSafeFit: 0.95, // 相对画布留白，防头顶裁切
+        };
+
+        // 由于没有 JSX 编译器，我们直接使用 React.createElement 构建组件
+        const e = React.createElement;
+
+        function Live2DAvatar() {
+            const canvasRef = useRef(null);
+            const inputRef = useRef(null);
+            const modelRef = useRef(null);
+
+            useEffect(() => {
+                const initLive2D = async () => {
+                    const canvas = canvasRef.current;
+                    const Live2DModel = PIXI.live2d?.Live2DModel || window.Live2DModel;
+                    Live2DModel.registerTicker(PIXI.Ticker);
+
+                    // 修复拉伸：resizeTo 指定 canvas 自己，防止 CSS 和 WebGL 脱节
+                    const app = new PIXI.Application({
+                        view: canvas,
+                        transparent: true,
+                        autoStart: true,
+                        antialias: true,
+                        resizeTo: canvas 
+                    });
+
+                    try {
+                        const l2dModel = await Live2DModel.from('runtime/hiyori_free_t08.model3.json');
+                        app.stage.addChild(l2dModel);
+                        modelRef.current = l2dModel;
+
+                        // 修复裁剪：计算安全缩放比例并稍微留白 (0.95)，确保头部不超越画布顶部
+                        const scaleX = app.screen.width / l2dModel.width;
+                        const scaleY = app.screen.height / l2dModel.height;
+                        const safeScale = Math.min(scaleX, scaleY) * LAYOUT.live2dSafeFit;
+                        l2dModel.scale.set(safeScale);
+                        
+                        // 居中，不再粗暴指定 +50，防止底部或顶部溢出
+                        l2dModel.x = app.screen.width / 2;
+                        l2dModel.y = app.screen.height / 2; 
+                        l2dModel.anchor.set(0.5, 0.5);
+                        l2dModel.interactive = true;
+
+                        // 打招呼 (直接使用真实的 goey-toast 发起通知)
+                        l2dModel.motion('Idle', 2);
+                        toast.success('初次见面，这里是您的新网站预览！');
+
+                    } catch (err) {
+                        console.error("模型加载失败", err);
+                    }
+                };
+                
+                initLive2D();
+            }, []);
+
+            // 触发回复逻辑
+            const handleChat = () => {
+                const val = inputRef.current?.value.trim();
+                if (!val) return;
+
+                const replies = [
+                    { text: "好的，即将应用该修改！", motionGroup: 'Tap', index: 0 },
+                    { text: "哇哦，非常棒的想法！", motionGroup: 'Idle', index: 1 },
+                    { text: "这有点难办呢...", motionGroup: 'FlickDown', index: 0 }
+                ];
+                const randomReply = replies[Math.floor(Math.random() * replies.length)];
+
+                if (modelRef.current) {
+                    modelRef.current.motion(randomReply.motionGroup, randomReply.index);
+                }
+
+                // --------- 【引入 goey-toast 实际执行】 ---------
+                toast(randomReply.text, {
+                    description: `回复: "${val}"`,
+                });
+
+                inputRef.current.value = '';
+            };
+
+            return e('div', { id: 'avatar-container' },
+                e('canvas', { id: 'avatar-canvas', ref: canvasRef }),
+                e('div', { className: 'chat-panel' },
+                    e('input', { 
+                        type: 'text', 
+                        ref: inputRef, 
+                        placeholder: "输入指令或问题...",
+                        onKeyDown: (e) => e.key === 'Enter' && handleChat()
+                    }),
+                    e('button', { onClick: handleChat }, "发送")
+                )
+            );
+        }
+
+        function App() {
+            return e(React.Fragment, null,
+                // -- 全局挂载真实 goey-toast 的 Toaster --
+                // 解决遮挡问题：将气泡锚定在底层右侧，并通过 style 提升高度，恰好在模型头顶之上漂浮
+                e(Toaster, {
+                    position: 'bottom-right',
+                    style: {
+                        bottom: 'var(--demo-toaster-bottom)',
+                        right: 'var(--demo-toaster-right)',
+                    },
+                    expand: true,
+                    richColors: true,
+                }),
+                e(Live2DAvatar)
+            );
+        }
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(e(App));
+    </script>
+</body>
+</html>

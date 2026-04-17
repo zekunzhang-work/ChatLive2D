@@ -1,0 +1,3316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live2D 桃濑日和 — 数字人助手</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        /* ═══════════════════════════════════════════════════════════════════
+         * UI MOTION STORYBOARD（Interface Craft）
+         *
+         *   0ms   页背渐变静止；#widget 尺寸由 --widget-transition-dur（≈0.38s）驱动，与画布 rAF 布局对齐
+         * 250ms Hover 侧栏按钮、社交栏显隐（--ui-t-fade）
+         * 320ms 对话气泡 bubbleIn（--ui-t-bubble-in × --ui-ease-spring-soft）
+         * 350ms Chat 遮罩淡入；待机冒泡同阶（--ui-t-reveal），贴脸部上方（--idle-toast-top）
+         * 380ms 调试面板（--ic-debug-* / #demo-panel.ic-debug），与 Widget/对话分离
+         *
+         * 调参：只改 :root 下 TIMING / 字阶 / 间距，勿散落魔法数。
+         * ═══════════════════════════════════════════════════════════════════ */
+        :root {
+            /* ── 布局尺寸 ── */
+            --widget-idle-w: 176px;
+            --widget-idle-h: 228px;
+            --widget-chat-w: 352px;
+            --widget-chat-h: 392px;
+            --chat-head-max-w: 320px;
+            --demo-widget-scale: 1;
+            /* ── 字阶（单一来源） ── */
+            --ui-font-body: 14px;
+            --ui-font-chat: 13px;
+            --ui-font-meta: 12px;
+            --ui-font-caption: 11px;
+            --ui-font-overline: 10px;
+            /* ── 间距 4px 栅格 ── */
+            --ui-space-1: 4px;
+            --ui-space-2: 8px;
+            --ui-space-3: 12px;
+            --ui-space-4: 16px;
+            --ui-space-5: 20px;
+            --ui-space-6: 24px;
+            /* ── TIMING（秒）：与上方 storyboard 对齐 ── */
+            --ui-t-fade: 0.25s;
+            --ui-t-micro: 0.2s;
+            --ui-t-reveal: 0.35s;
+            --ui-t-bubble-in: 0.32s;
+            --ui-t-typing-dot: 1.2s;
+            /* Chat：往期面板淡入（与 .history-modal 对应） */
+            --chat-archive-dur: 0.28s;
+            --ui-stagger-1: 0.06s;
+            --ui-stagger-2: 0.12s;
+            --transition-dur: 0.45s;
+            --widget-transition-dur: 0.38s;
+            --widget-ease: cubic-bezier(0.28, 0.82, 0.32, 1);
+            /* 主动发言气泡顶距：挂件顶下锚定，整体位于脸部上方 */
+            --idle-toast-top: clamp(8px, 5%, 16px);
+            /* ── 色彩 ── */
+            --bubble-ai-bg: rgba(255, 255, 255, 0.92);
+            --bubble-user-bg: rgba(99, 102, 241, 0.14);
+            --user-bubble-ink: #312e81;
+            --head-stack-max-h: 132px;
+            --accent: #5b5cf0;
+            --accent-muted: rgba(91, 92, 240, 0.12);
+            --accent-hover: #4f46e5;
+            --tooltip-bg: rgba(30, 30, 30, 0.88);
+            /* ── 圆角 / 面与影 ── */
+            --ui-radius-sm: 10px;
+            --ui-radius-md: 16px;
+            --ui-radius-lg: 22px;
+            --ui-radius-pill: 999px;
+            --ui-surface: rgba(255, 255, 255, 0.78);
+            --ui-surface-elevated: rgba(255, 255, 255, 0.94);
+            --ui-border: rgba(15, 23, 42, 0.08);
+            --ui-border-strong: rgba(15, 23, 42, 0.12);
+            --ui-text: #0f172a;
+            --ui-text-secondary: #64748b;
+            --ui-text-muted: #94a3b8;
+            --ui-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 32px rgba(91, 92, 240, 0.08), 0 24px 48px rgba(15, 23, 42, 0.06);
+            --ui-shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.06);
+            --ui-shadow-header: 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+            --ui-ring: 0 0 0 3px var(--accent-muted);
+            /* ── 弹性曲线：产品 UI / 气泡入场（与 Demo 的纯 ease-out 区分） ── */
+            --ui-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+            --ui-spring-soft: cubic-bezier(0.34, 1.15, 0.64, 1);
+            --ui-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+            /* Demo 卡：backdrop 采样与独立动效轨 */
+            --demo-blur: 14px;
+            --demo-motion-t-panel: 0.38s;
+            --demo-motion-t-sheet: 0.38s;
+            --demo-motion-t-accordion: 0.24s;
+            --demo-motion-t-micro: 0.18s;
+            --demo-motion-t-hover: 0.2s;
+            --demo-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
+            /* ── Interface Craft · Debug Panel CONFIG（#demo-panel.ic-debug 唯一读源） ── */
+            /* 与主产品 --accent 解耦：工具面板用中性石板系，避免紫边+紫影显廉价 */
+            --ic-debug-blur: 16px;
+            --ic-debug-sheet-w: min(400px, calc(100vw - 28px));
+            --ic-debug-panel-in: 0.36s;
+            --ic-debug-seg-in: 0.22s;
+            --ic-debug-surface: rgba(255, 255, 255, 0.94);
+            --ic-debug-surface-deep: rgba(248, 250, 252, 0.99);
+            --ic-debug-border: rgba(15, 23, 42, 0.075);
+            --ic-debug-border-soft: rgba(15, 23, 42, 0.045);
+            --ic-debug-dock: rgba(252, 252, 253, 0.99);
+            --ic-debug-head-bg: rgba(252, 252, 253, 0.98);
+            --ic-debug-head-hover: rgba(255, 255, 255, 1);
+            --ic-debug-head-ink: #1e293b;
+            --ic-debug-ring: rgba(71, 85, 105, 0.4);
+            --ic-debug-divider: rgba(51, 65, 85, 0.1);
+            --ic-debug-idx-bg: rgba(15, 23, 42, 0.055);
+            --ic-debug-idx-fg: #475569;
+            --ic-debug-control: #64748b;
+            --ic-debug-control-strong: #334155;
+            /* 调试面板 rhythm（4px 栅格，与 --ui-space-* 对齐；调面板只改此处） */
+            --ic-debug-inset: var(--ui-space-3);
+            --ic-debug-inset-lg: var(--ui-space-4);
+            --ic-debug-stack-gap: var(--ui-space-3);
+            --ic-debug-field-gap: var(--ui-space-1);
+            --ic-debug-control-pad-y: var(--ui-space-2);
+            --ic-debug-control-pad-x: 10px;
+            /* select：左内边距 + 箭头占位（自定义 chevron，避免系统箭头贴右边） */
+            --ic-debug-select-chev: 14px;
+            --ic-debug-select-pad-end: calc(var(--ic-debug-control-pad-x) + var(--ic-debug-select-chev) + var(--ui-space-2));
+            --ic-debug-radius: 9px;
+            --ic-debug-seg-radius: 11px;
+            --ic-debug-head-min-h: 44px;
+            /* range：轨道高 / 拇指直径（与 .ic-debug__range 对应） */
+            --ic-debug-range-track-h: 8px;
+            --ic-debug-range-thumb: 18px;
+            --ic-debug-range-p: 50%;
+            /* pill switch（社区栏等）：比系统默认略小，与 caption 行高更搭 */
+            --ic-debug-switch-w: 34px;
+            --ic-debug-switch-h: 18px;
+            --ic-debug-switch-thumb: 14px;
+            --ic-debug-switch-skin: 2px;
+            --ic-debug-switch-travel: calc(
+                var(--ic-debug-switch-w) - var(--ic-debug-switch-thumb) - 2 * var(--ic-debug-switch-skin)
+            );
+            --ic-debug-switch-row-min-h: 38px;
+        }
+
+        body {
+            font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+            font-size: var(--ui-font-body);
+            min-height: 100vh;
+            overflow-x: hidden;
+            overflow-y: auto;
+            color: #1c1917;
+            font-feature-settings: "kern" 1;
+            letter-spacing: -0.01em;
+            -webkit-font-smoothing: antialiased;
+            /* 背后 Demo 页：极简浅暖纸色，无蓝紫 */
+            background-color: #f6f3ee;
+            background-image:
+                radial-gradient(1000px 720px at 12% -8%, rgba(255, 252, 247, 0.9) 0%, transparent 58%),
+                radial-gradient(760px 480px at 92% 102%, rgba(237, 229, 218, 0.35) 0%, transparent 52%),
+                linear-gradient(180deg, #faf8f4 0%, #f4f1eb 48%, #f7f4ef 100%);
+        }
+
+        /* 背景：Live2D × AI 数字人主题演示站（真实页面结构，可滚动） */
+        .demo-bg {
+            position: relative;
+            z-index: 0;
+            min-height: 100vh;
+            color: #1c1917;
+            padding-bottom: max(140px, 22vh);
+        }
+        .demo-bg a {
+            color: #3f3b36;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .demo-bg a:hover {
+            text-decoration: underline;
+            color: #141210;
+        }
+        .demo-site {
+            max-width: 1040px;
+            margin: 0 auto;
+            padding: 0 var(--ui-space-5) var(--ui-space-6);
+        }
+        .demo-site__header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--ui-space-4);
+            padding: var(--ui-space-5) 0 var(--ui-space-4);
+            border-bottom: 1px solid rgba(41, 37, 34, 0.07);
+        }
+        .demo-site__brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 700;
+            font-size: 15px;
+            letter-spacing: -0.02em;
+            color: #1c1917;
+        }
+        .demo-site__mark {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            background: linear-gradient(165deg, #3a3632 0%, #292524 100%);
+            box-shadow: 0 2px 10px rgba(28, 25, 23, 0.14);
+        }
+        .demo-site__nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--ui-space-3) var(--ui-space-5);
+            font-size: var(--ui-font-meta);
+            font-weight: 600;
+            color: #57534e;
+        }
+        .demo-site__nav a {
+            color: inherit;
+            font-weight: 600;
+        }
+        .demo-site__nav a:hover {
+            color: #1c1917;
+            text-decoration: none;
+        }
+        .demo-site__hero {
+            padding: clamp(36px, 7vw, 72px) 0 40px;
+        }
+        .demo-site__eyebrow {
+            display: inline-block;
+            font-size: var(--ui-font-overline);
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: #6b6560;
+            margin-bottom: var(--ui-space-3);
+        }
+        .demo-site__h1 {
+            font-size: clamp(28px, 4.2vw, 40px);
+            font-weight: 800;
+            letter-spacing: -0.03em;
+            line-height: 1.12;
+            color: #141210;
+            max-width: 18ch;
+        }
+        .demo-site__lead {
+            margin-top: var(--ui-space-4);
+            max-width: 52ch;
+            font-size: 16px;
+            line-height: 1.65;
+            color: #57534e;
+        }
+        .demo-site__lead--tight {
+            margin-top: 0;
+            max-width: 60ch;
+        }
+        .demo-site__cta {
+            margin-top: var(--ui-space-5);
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--ui-space-3);
+        }
+        .demo-site__btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 12px 20px;
+            border-radius: var(--ui-radius-pill);
+            font-size: var(--ui-font-body);
+            font-weight: 600;
+            border: 1px solid transparent;
+            cursor: default;
+        }
+        .demo-site__btn--primary {
+            background: linear-gradient(165deg, #2e2b28 0%, #1c1917 100%);
+            color: #faf8f4;
+            box-shadow: 0 6px 20px rgba(28, 25, 23, 0.2);
+        }
+        .demo-site__btn--ghost {
+            background: rgba(255, 255, 255, 0.65);
+            border-color: rgba(28, 25, 23, 0.1);
+            color: #44403c;
+        }
+        .demo-site__strip {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--ui-space-3);
+            padding: var(--ui-space-4);
+            border-radius: var(--ui-radius-lg);
+            background: rgba(255, 255, 255, 0.55);
+            border: 1px solid rgba(41, 37, 34, 0.07);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--ui-shadow-sm);
+        }
+        .demo-site__strip span {
+            font-size: var(--ui-font-meta);
+            font-weight: 600;
+            color: #57534e;
+        }
+        .demo-site__strip strong {
+            color: #1c1917;
+        }
+        .demo-site__grid {
+            margin-top: var(--ui-space-6);
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: var(--ui-space-4);
+        }
+        .demo-site__card {
+            padding: var(--ui-space-4);
+            border-radius: var(--ui-radius-md);
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid rgba(41, 37, 34, 0.07);
+            box-shadow: var(--ui-shadow-sm);
+        }
+        .demo-site__card h3 {
+            font-size: 15px;
+            font-weight: 700;
+            margin-bottom: var(--ui-space-2);
+            color: #1c1917;
+        }
+        .demo-site__card p {
+            font-size: var(--ui-font-meta);
+            line-height: 1.55;
+            color: #57534e;
+        }
+        .demo-site__section {
+            margin-top: clamp(40px, 6vw, 64px);
+            padding-top: var(--ui-space-5);
+            border-top: 1px solid rgba(41, 37, 34, 0.07);
+        }
+        .demo-site__section h2 {
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            margin-bottom: var(--ui-space-3);
+            color: #141210;
+        }
+        .demo-site__cols {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: var(--ui-space-5);
+            font-size: var(--ui-font-meta);
+            line-height: 1.65;
+            color: #57534e;
+        }
+        @media (max-width: 720px) {
+            .demo-site__cols {
+                grid-template-columns: 1fr;
+            }
+        }
+        .demo-site__list {
+            margin-top: var(--ui-space-3);
+            padding-left: 1.1em;
+        }
+        .demo-site__list li {
+            margin-bottom: var(--ui-space-2);
+        }
+        .demo-site__footer {
+            margin-top: clamp(48px, 8vw, 80px);
+            padding-top: var(--ui-space-5);
+            border-top: 1px solid rgba(41, 37, 34, 0.07);
+            font-size: var(--ui-font-meta);
+            color: #78716c;
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--ui-space-3) var(--ui-space-5);
+            justify-content: space-between;
+        }
+
+        .config-missing {
+            position: fixed;
+            top: var(--ui-space-5);
+            left: 50%;
+            transform: translateX(-50%);
+            background: linear-gradient(180deg, #fff5f5 0%, #fef2f2 100%);
+            border: 1px solid rgba(248, 113, 113, 0.35);
+            color: #991b1b;
+            padding: var(--ui-space-4) 22px;
+            border-radius: var(--ui-radius-md);
+            font-size: var(--ui-font-chat);
+            line-height: 1.45;
+            z-index: 9999;
+            box-shadow: var(--ui-shadow);
+            max-width: min(420px, calc(100vw - 32px));
+        }
+        .config-missing code {
+            background: rgba(254, 202, 202, 0.5);
+            padding: 2px var(--ui-space-2);
+            border-radius: 6px;
+            font-size: var(--ui-font-meta);
+        }
+
+        /* ── Interface Craft · Debug Panel（#demo-panel.ic-debug）
+         * TIMING: 面板/抽屉 — var(--ic-debug-panel-in)；分区 — var(--ic-debug-seg-in) + var(--demo-ease-out)。
+         * RHYTHM: 内边距/间距一律 --ic-debug-inset*、--ic-debug-stack-gap、--ic-debug-field-gap。
+         * 状态：#demo-panel 仅用 .collapsed；sheet 收起 absolute + 固定逻辑宽，避免 width 补间导致文字抖。
+         */
+        #demo-panel.ic-debug {
+            position: fixed;
+            top: 14px;
+            left: 14px;
+            right: auto;
+            z-index: 1100;
+            width: var(--ic-debug-sheet-w);
+            font-size: var(--ui-font-meta);
+            color: var(--ui-text);
+            background: var(--ic-debug-surface);
+            backdrop-filter: blur(var(--ic-debug-blur)) saturate(1.02);
+            -webkit-backdrop-filter: blur(var(--ic-debug-blur)) saturate(1.02);
+            border: 1px solid var(--ic-debug-border);
+            border-radius: 14px;
+            box-shadow:
+                0 1px 0 rgba(255, 255, 255, 0.65) inset,
+                0 10px 36px -10px rgba(15, 23, 42, 0.1);
+            overflow: hidden;
+            transform: translateZ(0);
+            transition:
+                box-shadow var(--ic-debug-panel-in) var(--demo-ease-out),
+                opacity var(--ic-debug-panel-in) var(--demo-ease-out),
+                transform var(--ic-debug-panel-in) var(--demo-ease-out);
+            opacity: 1;
+        }
+        body.viewer-mode #demo-panel.ic-debug {
+            left: auto;
+            right: 14px;
+        }
+        body.demo-mode #demo-panel.ic-debug {
+            left: 14px;
+            right: auto;
+        }
+        #demo-panel.ic-debug:not(.collapsed) {
+            transform: translateY(0);
+        }
+        #demo-panel.ic-debug.collapsed {
+            width: fit-content;
+            max-width: min(320px, calc(100vw - 28px));
+            border-radius: 14px;
+            box-shadow:
+                0 1px 2px rgba(15, 23, 42, 0.05),
+                0 8px 28px -8px rgba(15, 23, 42, 0.09);
+            opacity: 0.97;
+            transform: translateY(2px);
+            /* 与展开态一致裁剪圆角；收起时 sheet 不可见，不需 overflow:visible */
+            overflow: hidden;
+        }
+
+        .ic-debug__head {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: var(--ui-space-2);
+            width: 100%;
+            min-height: var(--ic-debug-head-min-h);
+            padding: var(--ui-space-2) var(--ic-debug-inset-lg);
+            border: none;
+            border-radius: 14px 14px 0 0;
+            background: var(--ic-debug-head-bg);
+            cursor: pointer;
+            text-align: left;
+            color: var(--ic-debug-head-ink);
+            box-shadow: inset 0 -1px 0 var(--ic-debug-divider);
+            transition: background-color var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        .ic-debug__head:hover {
+            background: var(--ic-debug-head-hover);
+        }
+        .ic-debug__head:focus-visible {
+            outline: 2px solid var(--ic-debug-ring);
+            outline-offset: 2px;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__head {
+            justify-content: flex-start;
+            align-items: center;
+            min-height: 0;
+            padding: 8px 14px 8px 10px;
+            gap: 8px;
+            width: max-content;
+            max-width: 100%;
+            box-sizing: border-box;
+            box-shadow: none;
+            border-radius: 999px;
+        }
+
+        /* 齿轮图标：仅收起态展示 */
+        .ic-debug__gear {
+            display: none;
+            flex-shrink: 0;
+            width: 22px;
+            height: 22px;
+            align-items: center;
+            justify-content: center;
+            color: var(--ic-debug-control);
+            transition: color var(--demo-motion-t-micro) var(--demo-ease-out),
+                        transform var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        .ic-debug__gear svg {
+            width: 16px;
+            height: 16px;
+            display: block;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__gear {
+            display: inline-flex;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__head:hover .ic-debug__gear {
+            color: var(--ic-debug-control-strong);
+            transform: rotate(30deg);
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__chev {
+            display: none;
+        }
+
+        .ic-debug__chev {
+            flex-shrink: 0;
+            width: 26px;
+            height: 26px;
+            border-radius: var(--ic-debug-radius);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--ic-debug-control);
+            background: rgba(15, 23, 42, 0.045);
+            transition:
+                transform var(--ic-debug-panel-in) var(--demo-ease-out),
+                background-color var(--demo-motion-t-micro) var(--demo-ease-out),
+                color var(--demo-motion-t-micro) var(--demo-ease-out);
+        }
+        .ic-debug__chev svg {
+            width: 14px;
+            height: 14px;
+            display: block;
+        }
+        .ic-debug__head:hover .ic-debug__chev {
+            background: rgba(15, 23, 42, 0.075);
+            color: var(--ic-debug-control-strong);
+        }
+        #demo-panel.ic-debug:not(.collapsed) .ic-debug__chev {
+            transform: rotate(0deg);
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__chev {
+            transform: rotate(-90deg);
+            width: 22px;
+            height: 22px;
+            border-radius: 8px;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__chev svg {
+            width: 11px;
+            height: 11px;
+        }
+
+        .ic-debug__meta {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: var(--ic-debug-field-gap);
+            justify-content: center;
+        }
+        .ic-debug__title {
+            font-size: var(--ui-font-chat);
+            font-weight: 650;
+            letter-spacing: -0.02em;
+        }
+        .ic-debug__title .title-short { display: none; }
+        #demo-panel.ic-debug.collapsed .ic-debug__title .title-full { display: none; }
+        #demo-panel.ic-debug.collapsed .ic-debug__title .title-short { display: inline; }
+        .ic-debug__subtitle {
+            font-size: var(--ui-font-caption);
+            font-weight: 500;
+            color: var(--ui-text-secondary);
+            line-height: 1.35;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__subtitle {
+            display: none;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__title {
+            font-size: var(--ui-font-caption);
+            font-weight: 600;
+            letter-spacing: 0;
+        }
+        #demo-panel.ic-debug.collapsed .ic-debug__meta {
+            flex: 0 0 auto;
+            min-width: 0;
+            width: auto;
+            align-items: center;
+            text-align: center;
+        }
+
+        #demo-panel-content.ic-debug__sheet {
+            --ic-debug-inner-w: var(--ic-debug-sheet-w);
+            display: flex;
+            flex-direction: column;
+            align-self: stretch;
+            position: relative;
+            left: auto;
+            top: auto;
+            z-index: 1;
+            box-sizing: border-box;
+            width: 100%;
+            max-width: var(--ic-debug-inner-w);
+            min-width: 0;
+            overflow: hidden;
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transform: translateY(0);
+            transition:
+                opacity var(--demo-motion-t-sheet) var(--demo-ease-out),
+                transform var(--demo-motion-t-sheet) var(--demo-ease-out),
+                visibility 0s linear 0s;
+        }
+        #demo-panel.ic-debug:not(.collapsed) #demo-panel-content.ic-debug__sheet {
+            pointer-events: auto;
+        }
+        #demo-panel.ic-debug.collapsed #demo-panel-content.ic-debug__sheet {
+            position: absolute;
+            left: 0;
+            top: 100%;
+            align-self: auto;
+            width: var(--ic-debug-inner-w);
+            max-width: var(--ic-debug-inner-w);
+            margin: 0;
+            opacity: 0;
+            pointer-events: none;
+            visibility: hidden;
+            transform: translateY(8px);
+            transition:
+                opacity var(--demo-motion-t-sheet) var(--demo-ease-out),
+                transform var(--demo-motion-t-sheet) var(--demo-ease-out),
+                visibility 0s linear var(--demo-motion-t-sheet);
+        }
+
+        .ic-debug__body {
+            padding: 0;
+            max-height: min(68vh, 520px);
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+        .ic-debug__nav {
+            padding: var(--ui-space-2) var(--ic-debug-inset) var(--ic-debug-inset);
+        }
+
+        .ic-debug__seg {
+            border: 1px solid var(--ic-debug-border);
+            border-radius: var(--ic-debug-seg-radius);
+            background: rgba(255, 255, 255, 0.58);
+            margin-bottom: var(--ui-space-2);
+            overflow: hidden;
+            transition:
+                border-color var(--demo-motion-t-micro) var(--demo-ease-out),
+                box-shadow var(--demo-motion-t-micro) var(--demo-ease-out);
+        }
+        .ic-debug__seg:last-child {
+            margin-bottom: 0;
+        }
+        .ic-debug__seg-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--ui-space-2);
+            min-height: var(--ic-debug-head-min-h);
+            padding: var(--ui-space-2) var(--ic-debug-inset-lg) var(--ui-space-2) var(--ic-debug-inset);
+            cursor: pointer;
+            list-style: none;
+            font-size: var(--ui-font-meta);
+            font-weight: 650;
+            color: var(--ui-text);
+            user-select: none;
+            transition: background var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        .ic-debug__seg:hover {
+            box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05);
+        }
+        .ic-debug__seg:hover .ic-debug__seg-head {
+            background: rgba(241, 245, 249, 0.55);
+        }
+        .ic-debug__seg-head::-webkit-details-marker {
+            display: none;
+        }
+        .ic-debug__seg-head::after {
+            content: '';
+            width: 7px;
+            height: 7px;
+            margin-inline-start: var(--ui-space-1);
+            margin-inline-end: 2px;
+            border-right: 2px solid var(--ui-text-secondary);
+            border-bottom: 2px solid var(--ui-text-secondary);
+            transform: rotate(45deg);
+            transition: transform var(--ic-debug-seg-in) var(--demo-ease-out);
+            flex-shrink: 0;
+        }
+        details[open].ic-debug__seg > .ic-debug__seg-head::after {
+            transform: rotate(225deg);
+        }
+
+        .ic-debug__seg-body {
+            display: grid;
+            grid-template-rows: 0fr;
+            transition: grid-template-rows var(--ic-debug-seg-in) var(--demo-ease-out);
+        }
+        details[open].ic-debug__seg > .ic-debug__seg-body {
+            grid-template-rows: 1fr;
+        }
+        .ic-debug__seg-inner {
+            overflow: hidden;
+            min-height: 0;
+            opacity: 0;
+            transform: translateY(-2px);
+            transition:
+                opacity var(--ic-debug-seg-in) var(--demo-ease-out),
+                transform var(--ic-debug-seg-in) var(--demo-ease-out);
+        }
+        details[open].ic-debug__seg > .ic-debug__seg-body > .ic-debug__seg-inner {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .ic-debug__seg-row {
+            display: flex;
+            align-items: center;
+            gap: var(--ui-space-2);
+            min-width: 0;
+        }
+        .ic-debug__idx {
+            flex-shrink: 0;
+            width: 24px;
+            height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: var(--ui-font-overline);
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.02em;
+            border-radius: var(--ui-space-1);
+            color: var(--ic-debug-idx-fg);
+            background: var(--ic-debug-idx-bg);
+        }
+        .ic-debug__seg-title {
+            min-width: 0;
+        }
+
+        .ic-debug__stack {
+            padding: var(--ui-space-1) var(--ic-debug-inset) var(--ic-debug-inset);
+            display: flex;
+            flex-direction: column;
+            gap: var(--ic-debug-stack-gap);
+        }
+        .ic-debug__field {
+            display: flex;
+            flex-direction: column;
+            gap: var(--ic-debug-field-gap);
+        }
+        .ic-debug__field-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--ui-space-2);
+            margin-bottom: 0;
+        }
+        .ic-debug__field-label {
+            font-size: var(--ui-font-caption);
+            font-weight: 650;
+            color: var(--ui-text-secondary);
+        }
+        .ic-debug__field-val {
+            font-size: var(--ui-font-caption);
+            font-weight: 700;
+            font-feature-settings: "tnum" 1, "lnum" 1;
+            font-variant-numeric: tabular-nums;
+            padding: 2px var(--ui-space-2);
+            min-height: 22px;
+            line-height: 1.2;
+            border-radius: var(--ui-radius-pill);
+            border: 1px solid var(--ic-debug-border);
+            background: var(--ui-surface-elevated);
+            color: var(--ui-text-secondary);
+            min-width: 2.75rem;
+            text-align: center;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 自定义 range：更高可点区 + 分段轨道 + 立体拇指（WebKit / Firefox） */
+        #demo-panel.ic-debug input.ic-debug__range {
+            --ic-debug-range-p: 50%;
+            width: 100%;
+            height: 28px;
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            cursor: pointer;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+        #demo-panel.ic-debug input.ic-debug__range:focus {
+            outline: none;
+        }
+        #demo-panel.ic-debug input.ic-debug__range::-webkit-slider-runnable-track {
+            height: var(--ic-debug-range-track-h);
+            border-radius: 999px;
+            background: linear-gradient(
+                to right,
+                var(--ic-debug-control-strong) 0%,
+                var(--ic-debug-control-strong) var(--ic-debug-range-p),
+                rgba(15, 23, 42, 0.08) var(--ic-debug-range-p),
+                rgba(15, 23, 42, 0.08) 100%
+            );
+        }
+        #demo-panel.ic-debug input.ic-debug__range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: var(--ic-debug-range-thumb);
+            height: var(--ic-debug-range-thumb);
+            margin-top: calc((var(--ic-debug-range-track-h) - var(--ic-debug-range-thumb)) / 2);
+            border-radius: 50%;
+            background: linear-gradient(180deg, #fff 0%, #f1f5f9 100%);
+            border: 1px solid rgba(15, 23, 42, 0.14);
+            box-shadow:
+                0 1px 2px rgba(15, 23, 42, 0.12),
+                0 2px 6px rgba(15, 23, 42, 0.08);
+            transition: transform var(--demo-motion-t-micro) var(--demo-ease-out),
+                box-shadow var(--demo-motion-t-micro) var(--demo-ease-out);
+        }
+        #demo-panel.ic-debug input.ic-debug__range:hover::-webkit-slider-thumb {
+            transform: scale(1.06);
+            box-shadow:
+                0 1px 3px rgba(15, 23, 42, 0.14),
+                0 3px 10px rgba(15, 23, 42, 0.1);
+        }
+        #demo-panel.ic-debug input.ic-debug__range:active::-webkit-slider-thumb {
+            transform: scale(1.02);
+        }
+        #demo-panel.ic-debug input.ic-debug__range:focus-visible::-webkit-slider-thumb {
+            box-shadow:
+                0 0 0 3px rgba(51, 65, 85, 0.22),
+                0 1px 2px rgba(15, 23, 42, 0.12);
+        }
+        #demo-panel.ic-debug input.ic-debug__range::-moz-range-track {
+            height: var(--ic-debug-range-track-h);
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.08);
+            border: none;
+        }
+        #demo-panel.ic-debug input.ic-debug__range::-moz-range-progress {
+            height: var(--ic-debug-range-track-h);
+            border-radius: 999px;
+            background: var(--ic-debug-control-strong);
+        }
+        #demo-panel.ic-debug input.ic-debug__range::-moz-range-thumb {
+            width: var(--ic-debug-range-thumb);
+            height: var(--ic-debug-range-thumb);
+            border: 1px solid rgba(15, 23, 42, 0.14);
+            border-radius: 50%;
+            background: linear-gradient(180deg, #fff 0%, #f1f5f9 100%);
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+        }
+        #demo-panel.ic-debug .ic-debug__select {
+            width: 100%;
+            box-sizing: border-box;
+            padding-top: var(--ic-debug-control-pad-y);
+            padding-bottom: var(--ic-debug-control-pad-y);
+            padding-left: var(--ic-debug-control-pad-x);
+            padding-right: var(--ic-debug-select-pad-end);
+            border-radius: var(--ic-debug-radius);
+            border: 1px solid var(--ic-debug-border);
+            background-color: var(--ui-surface-elevated);
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right var(--ic-debug-control-pad-x) center;
+            background-size: var(--ic-debug-select-chev) var(--ic-debug-select-chev);
+            font-size: var(--ui-font-chat);
+            color: var(--ui-text);
+            cursor: pointer;
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            appearance: none;
+            transition:
+                border-color var(--demo-motion-t-hover) var(--demo-ease-out),
+                box-shadow var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        #demo-panel.ic-debug .ic-debug__select:focus {
+            outline: none;
+            border-color: rgba(51, 65, 85, 0.35);
+            box-shadow: 0 0 0 3px rgba(51, 65, 85, 0.1);
+        }
+
+        #demo-panel.ic-debug .ic-debug__switch {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--ui-space-3);
+            min-height: var(--ic-debug-switch-row-min-h);
+            cursor: pointer;
+            user-select: none;
+            padding: var(--ui-space-2) var(--ic-debug-inset);
+            border-radius: var(--ic-debug-radius);
+            border: 1px solid var(--ic-debug-border);
+            background: rgba(255, 255, 255, 0.72);
+            transition: border-color var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        #demo-panel.ic-debug .ic-debug__switch:hover {
+            border-color: rgba(51, 65, 85, 0.18);
+        }
+        .ic-debug__switch-text {
+            flex: 1;
+            min-width: 0;
+            font-size: var(--ui-font-caption);
+            line-height: 1.45;
+            color: var(--ui-text-secondary);
+            font-weight: 500;
+        }
+        .ic-debug__switch-ui {
+            position: relative;
+            flex-shrink: 0;
+            width: var(--ic-debug-switch-w);
+            height: var(--ic-debug-switch-h);
+        }
+        .ic-debug__switch-input {
+            position: absolute;
+            inset: 0;
+            margin: 0;
+            width: var(--ic-debug-switch-w);
+            height: var(--ic-debug-switch-h);
+            opacity: 0;
+            cursor: pointer;
+            z-index: 2;
+        }
+        .ic-debug__switch-track {
+            position: absolute;
+            inset: 0;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.12);
+            transition: background-color var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        .ic-debug__switch-thumb {
+            position: absolute;
+            top: var(--ic-debug-switch-skin);
+            left: var(--ic-debug-switch-skin);
+            width: var(--ic-debug-switch-thumb);
+            height: var(--ic-debug-switch-thumb);
+            border-radius: 50%;
+            background: #fff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+            transition: transform var(--demo-motion-t-micro) var(--demo-ease-out);
+            pointer-events: none;
+        }
+        .ic-debug__switch-input:checked ~ .ic-debug__switch-track {
+            background: rgba(51, 65, 85, 0.52);
+        }
+        .ic-debug__switch-input:checked ~ .ic-debug__switch-track .ic-debug__switch-thumb {
+            transform: translateX(var(--ic-debug-switch-travel));
+        }
+        .ic-debug__switch-input:focus-visible ~ .ic-debug__switch-track {
+            box-shadow: 0 0 0 3px rgba(51, 65, 85, 0.18);
+        }
+
+        .ic-debug__hint {
+            margin: 0;
+            padding: var(--ui-space-2) var(--ic-debug-inset);
+            font-size: var(--ui-font-caption);
+            font-weight: 500;
+            line-height: 1.5;
+            color: var(--ui-text-secondary);
+            background: var(--ic-debug-surface-deep);
+            border-radius: var(--ic-debug-radius);
+            border: 1px solid var(--ic-debug-border-soft);
+        }
+        .ic-debug__hint code {
+            font-size: var(--ui-font-overline);
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: rgba(15, 23, 42, 0.06);
+        }
+        .ic-debug__motion-table {
+            width: 100%;
+            margin: var(--ui-space-2) 0 0;
+            font-size: var(--ui-font-overline);
+            line-height: 1.35;
+            border-collapse: collapse;
+            color: var(--ic-debug-control-strong);
+        }
+        .ic-debug__motion-table th,
+        .ic-debug__motion-table td {
+            padding: 5px 6px;
+            text-align: left;
+            vertical-align: top;
+            border-bottom: 1px solid var(--ic-debug-border-soft);
+            font-weight: 500;
+        }
+        .ic-debug__motion-table th {
+            width: 26%;
+            color: var(--ic-debug-idx-fg);
+            font-weight: 650;
+        }
+        .ic-debug__motion-table code {
+            font-size: 10px;
+        }
+        .ic-debug__hint--docref {
+            margin-top: var(--ui-space-2);
+        }
+        .ic-debug__emo-map {
+            display: flex;
+            flex-direction: column;
+            gap: var(--ui-space-2);
+            margin-top: var(--ui-space-2);
+        }
+        .ic-debug__emo-row {
+            display: grid;
+            grid-template-columns: minmax(5.2rem, 6.2rem) 1fr 48px;
+            gap: var(--ui-space-2);
+            align-items: center;
+        }
+        .ic-debug__emo-label {
+            font-size: var(--ui-font-overline);
+            font-weight: 600;
+            color: var(--ic-debug-control-strong);
+        }
+        .ic-debug__emo-label code {
+            font-size: 10px;
+        }
+        .ic-debug__select--emo {
+            min-height: 34px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+        }
+        .ic-debug__num {
+            width: 100%;
+            min-height: 34px;
+            padding: 0 6px;
+            border: 1px solid var(--ic-debug-border);
+            border-radius: var(--ic-debug-radius);
+            font-size: var(--ui-font-meta);
+            font-weight: 600;
+            color: var(--ic-debug-control-strong);
+            background: var(--ui-surface-elevated);
+            box-sizing: border-box;
+        }
+        .ic-debug__num:focus-visible {
+            outline: 2px solid rgba(51, 65, 85, 0.35);
+            outline-offset: 1px;
+        }
+        #demo-emo-reset {
+            width: 100%;
+            margin: var(--ui-space-2) 0 0;
+            padding: var(--ui-space-2) var(--ic-debug-inset);
+            border-radius: var(--ic-debug-radius);
+            border: 1px solid var(--ic-debug-border);
+            background: var(--ui-surface-elevated);
+            color: var(--ic-debug-control-strong);
+            font-size: var(--ui-font-meta);
+            font-weight: 600;
+            cursor: pointer;
+            transition:
+                background var(--demo-motion-t-hover) var(--demo-ease-out),
+                border-color var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        #demo-emo-reset:hover {
+            background: #f8fafc;
+            border-color: rgba(15, 23, 42, 0.14);
+        }
+
+        .ic-debug__actions {
+            display: flex;
+            flex-direction: column;
+            gap: var(--ui-space-2);
+        }
+
+        .ic-debug__dock {
+            flex-shrink: 0;
+            padding: var(--ui-space-2) var(--ic-debug-inset) var(--ic-debug-inset);
+            border-top: 1px solid var(--ic-debug-border-soft);
+            background: var(--ic-debug-dock);
+        }
+
+        #demo-reset {
+            width: 100%;
+            margin: 0;
+            padding: var(--ui-space-2) var(--ic-debug-inset);
+            border: 1px solid var(--ic-debug-border);
+            border-radius: var(--ic-debug-radius);
+            background: var(--ui-surface-elevated);
+            color: var(--ui-text);
+            font-size: var(--ui-font-meta);
+            font-weight: 650;
+            cursor: pointer;
+            transition:
+                opacity var(--demo-motion-t-micro) var(--demo-ease-out),
+                background var(--demo-motion-t-hover) var(--demo-ease-out),
+                border-color var(--demo-motion-t-hover) var(--demo-ease-out),
+                box-shadow var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        #demo-reset:hover {
+            background: #f8fafc;
+            border-color: rgba(15, 23, 42, 0.14);
+        }
+        #demo-reset:active { opacity: 0.82; }
+
+        #demo-chirp-now {
+            width: 100%;
+            margin: 0;
+            padding: var(--ui-space-2) var(--ic-debug-inset);
+            border-radius: var(--ic-debug-radius);
+            border: none;
+            background: linear-gradient(165deg, #475569 0%, var(--ic-debug-control-strong) 100%);
+            color: #fff;
+            font-size: var(--ui-font-meta);
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), 0 6px 16px -4px rgba(15, 23, 42, 0.2);
+            transition:
+                opacity var(--demo-motion-t-micro) var(--demo-ease-out),
+                filter var(--demo-motion-t-hover) var(--demo-ease-out),
+                box-shadow var(--demo-motion-t-hover) var(--demo-ease-out);
+        }
+        #demo-chirp-now:hover {
+            filter: brightness(1.05);
+            box-shadow: 0 2px 4px rgba(15, 23, 42, 0.12), 0 10px 22px -4px rgba(15, 23, 42, 0.22);
+        }
+        #demo-chirp-now:active {
+            opacity: 0.9;
+            filter: brightness(0.96);
+        }
+        #demo-reset:focus-visible,
+        #demo-chirp-now:focus-visible {
+            outline: 2px solid var(--ic-debug-ring);
+            outline-offset: 2px;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            #demo-panel.ic-debug,
+            #demo-panel-content.ic-debug__sheet,
+            .ic-debug__head,
+            .ic-debug__title,
+            .ic-debug__chev,
+            .ic-debug__chev svg,
+            .ic-debug__gear,
+            .ic-debug__gear svg,
+            .ic-debug__seg,
+            .ic-debug__seg-head,
+            .ic-debug__seg-head::after,
+            .ic-debug__seg-body,
+            .ic-debug__seg-inner,
+            #demo-panel.ic-debug .ic-debug__select,
+            .ic-debug__switch-track,
+            .ic-debug__switch-thumb,
+            #demo-reset,
+            #demo-chirp-now,
+            #demo-emo-reset,
+            #idle-toast,
+            #chat-head-stack {
+                transition: none !important;
+                animation: none !important;
+            }
+            #demo-panel.ic-debug input.ic-debug__range::-webkit-slider-thumb {
+                transition: none !important;
+            }
+            #demo-panel.ic-debug.collapsed {
+                transform: none;
+                opacity: 1;
+            }
+            #demo-panel.ic-debug:not(.collapsed) {
+                transform: none;
+            }
+            #demo-panel.ic-debug.collapsed #demo-panel-content.ic-debug__sheet {
+                transition: none !important;
+                visibility: hidden;
+            }
+            details[open].ic-debug__seg > .ic-debug__seg-body > .ic-debug__seg-inner {
+                opacity: 1;
+                transform: none;
+            }
+            details:not([open]).ic-debug__seg > .ic-debug__seg-body > .ic-debug__seg-inner {
+                opacity: 0;
+            }
+            .history-btn,
+            .history-modal,
+            .history-modal__close {
+                transition: none !important;
+            }
+            .chat-overlay,
+            .hover-menu,
+            .social-bar {
+                transition: none !important;
+            }
+            .msg-bubble {
+                animation: none !important;
+            }
+            .msg-typing .dots span {
+                animation: none !important;
+            }
+            .social-bar a:hover,
+            .social-bar__hiyori:hover {
+                transform: none !important;
+            }
+        }
+
+        #widget {
+            position: fixed;
+            bottom: 0;
+            z-index: 1000;
+            /* 供 #idle-toast 绝对定位 */
+            isolation: isolate;
+            width: var(--widget-idle-w);
+            height: var(--widget-idle-h);
+            overflow: visible;
+            transition: width var(--widget-transition-dur) var(--widget-ease),
+                        height var(--widget-transition-dur) var(--widget-ease);
+        }
+        #widget.pos-right {
+            right: 24px;
+            transform: scale(var(--demo-widget-scale));
+            transform-origin: bottom right;
+        }
+        #widget.pos-left {
+            left: 24px;
+            transform: scale(var(--demo-widget-scale));
+            transform-origin: bottom left;
+        }
+        #widget.pos-center {
+            left: 50%;
+            transform: translateX(-50%) scale(var(--demo-widget-scale));
+            transform-origin: bottom center;
+        }
+
+        #widget.state-chat {
+            width: var(--widget-chat-w);
+            height: var(--widget-chat-h);
+        }
+
+        #widget-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: block;
+            overflow: visible;
+        }
+
+        /* 画布铺满挂件高度；社区栏绝对叠在底部，盖住人物脚部（人物脚底 = 视口底） */
+        #canvas-wrap {
+            position: absolute;
+            inset: 0;
+            width: auto;
+            height: auto;
+            min-height: 0;
+            overflow: visible;
+            transform: translateZ(0);
+            backface-visibility: hidden;
+        }
+
+        #avatar-canvas {
+            position: absolute;
+            bottom: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 2;
+            pointer-events: auto;
+            cursor: pointer;
+            /* Pixi 已按 devicePixelRatio 放大 backing store，避免浏览器二次模糊 */
+            image-rendering: auto;
+        }
+        #widget.state-chat #avatar-canvas { cursor: default; }
+
+        /* 待机冒泡：锚在 widget 顶部；限制 2 行，严格不盖人物头部 */
+        #idle-toast {
+            position: absolute;
+            top: 2px;
+            bottom: auto;
+            left: 50%;
+            transform: translateX(-50%) translateY(-6px);
+            width: max-content;
+            max-width: min(240px, calc(100% - 8px));
+            min-width: 0;
+            padding: 6px 10px 7px;
+            border-radius: 12px;
+            border: 1px solid var(--ui-border);
+            background: var(--bubble-ai-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--ui-shadow);
+            font-size: 12px;
+            line-height: 1.4;
+            color: var(--ui-text);
+            opacity: 0;
+            pointer-events: none;
+            transition:
+                opacity var(--ui-t-reveal) var(--ui-ease-standard),
+                transform var(--ui-t-reveal) var(--ui-spring-soft);
+            z-index: 1205;
+            box-sizing: border-box;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            white-space: normal;
+            text-align: left;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            max-height: calc(1.4em * 2 + 14px);
+        }
+        #idle-toast.visible {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .hover-menu {
+            position: absolute;
+            top: 42%;
+            transform: translateY(-50%);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity var(--ui-t-fade) var(--ui-ease-standard);
+            z-index: 6;
+        }
+        .hover-menu.visible { pointer-events: auto; opacity: 1; }
+        /* 人物对侧：在「贴外沿太远」与「伸进画布挡人」之间取中，略靠画布边缘 */
+        .hover-menu.side-left {
+            right: auto;
+            left: clamp(4px, 7%, 48px);
+        }
+        .hover-menu.side-right {
+            left: auto;
+            right: clamp(4px, 7%, 48px);
+        }
+
+        .hover-menu .bubble-btn {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            border: 1px solid rgba(15, 23, 42, 0.07);
+            background: rgba(255, 255, 255, 0.88);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.06);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            line-height: 1;
+            transition: transform var(--transition-dur) var(--ui-spring-soft), box-shadow var(--transition-dur) var(--ui-ease-standard);
+            transform: scale(0);
+        }
+        .hover-menu.visible .bubble-btn { transform: scale(1); }
+        .hover-menu.visible .bubble-btn:nth-child(2) { transition-delay: var(--ui-stagger-1); }
+        .hover-menu.visible .bubble-btn:nth-child(3) { transition-delay: var(--ui-stagger-2); }
+
+        .bubble-btn:hover {
+            transform: scale(1.04) !important;
+            border-color: rgba(91, 92, 240, 0.2);
+            box-shadow: 0 2px 8px rgba(91, 92, 240, 0.12);
+        }
+        .bubble-btn:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .bubble-btn .tooltip {
+            position: absolute;
+            white-space: nowrap;
+            background: var(--tooltip-bg);
+            color: #fff;
+            font-size: var(--ui-font-overline);
+            font-weight: 600;
+            padding: 3px 7px;
+            border-radius: 5px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity var(--ui-t-micro) var(--ui-ease-standard);
+        }
+        .side-left .tooltip  { right: calc(100% + 6px); }
+        .side-right .tooltip { left: calc(100% + 6px); }
+        .bubble-btn:hover .tooltip { opacity: 1; }
+
+        /* 社交栏：叠在画布之上（z-index），不挤占画布高度，避免 Hover 放大时脚被裁 */
+        .social-bar {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 16;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            justify-content: safe center;
+            padding: 0 6px 8px;
+            overflow-x: auto;
+            overflow-y: hidden;
+            overscroll-behavior-x: contain;
+            scrollbar-width: thin;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity var(--ui-t-fade) var(--ui-ease-standard);
+        }
+        #widget.state-hover .social-bar {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        /* Demo：社区栏常驻（非对话态） */
+        #widget.social-bar-always.state-idle .social-bar,
+        #widget.social-bar-always.state-hover .social-bar {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        #widget.social-bar-always.state-chat .social-bar {
+            opacity: 0;
+            pointer-events: none;
+        }
+        .social-bar-track {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            flex-wrap: nowrap;
+            justify-content: center;
+            width: max-content;
+            max-width: none;
+            flex: 0 0 auto;
+            gap: 5px;
+            padding: 5px 6px;
+            border-radius: 999px;
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(248, 250, 252, 0.76) 100%);
+            border: 1px solid rgba(15, 23, 42, 0.055);
+            box-shadow:
+                0 1px 0 rgba(255, 255, 255, 0.9) inset,
+                0 4px 18px -6px rgba(15, 23, 42, 0.1),
+                0 1px 3px rgba(15, 23, 42, 0.04);
+            backdrop-filter: blur(14px) saturate(1.05);
+            -webkit-backdrop-filter: blur(14px) saturate(1.05);
+        }
+        .social-bar a {
+            flex: 0 0 auto;
+        }
+        .social-bar a,
+        .social-bar__link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 36px;
+            min-height: 30px;
+            padding: 0 10px;
+            text-decoration: none;
+            font-size: 10px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.06em;
+            white-space: nowrap;
+            color: #475569;
+            background: rgba(255, 255, 255, 0.55);
+            border: 1px solid rgba(15, 23, 42, 0.06);
+            border-radius: 999px;
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.65) inset;
+            transition:
+                background var(--ui-t-micro) var(--ui-ease-standard),
+                color var(--ui-t-micro) var(--ui-ease-standard),
+                border-color var(--ui-t-micro) var(--ui-ease-standard),
+                box-shadow var(--ui-t-micro) var(--ui-ease-standard),
+                transform var(--ui-t-micro) var(--ui-spring-soft);
+        }
+        /* 隐藏态才显示：与社链同一排，唤回 Live2D */
+        .social-bar__hiyori {
+            display: none;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            margin: 0;
+            padding: 0 11px;
+            min-height: 30px;
+            border-radius: 999px;
+            border: 1px solid rgba(99, 102, 241, 0.28);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            color: #3730a3;
+            background: linear-gradient(165deg, rgba(238, 242, 255, 0.95) 0%, rgba(224, 231, 255, 0.88) 100%);
+            cursor: pointer;
+            font-family: inherit;
+            white-space: nowrap;
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.75) inset;
+            transition:
+                background var(--ui-t-micro) var(--ui-ease-standard),
+                color var(--ui-t-micro) var(--ui-ease-standard),
+                border-color var(--ui-t-micro) var(--ui-ease-standard),
+                transform var(--ui-t-micro) var(--ui-spring-soft);
+        }
+        .social-bar__hiyori:hover {
+            background: linear-gradient(165deg, rgba(224, 231, 255, 0.98) 0%, rgba(199, 210, 254, 0.92) 100%);
+            color: #312e81;
+            border-color: rgba(79, 70, 229, 0.35);
+            transform: translateY(-1px);
+        }
+        .social-bar__hiyori:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+        .social-bar a:hover {
+            background: rgba(255, 255, 255, 0.92);
+            color: #4f46e5;
+            border-color: rgba(99, 102, 241, 0.22);
+            transform: translateY(-1px);
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset, 0 3px 12px -4px rgba(99, 102, 241, 0.2);
+        }
+        .social-bar a:focus-visible,
+        .social-bar__link:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        /* 演示隐藏人物：收起画布，挂件缩为右下角社区条（叠在调试面板之上） */
+        #widget.avatar-hidden {
+            z-index: 1205;
+            width: max-content;
+            max-width: min(300px, calc(100vw - 40px));
+            height: auto;
+            min-height: 0;
+        }
+        #widget.avatar-hidden #widget-inner {
+            visibility: visible;
+            opacity: 1;
+            pointer-events: auto;
+            width: auto;
+            height: auto;
+            min-height: 44px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: flex-end;
+        }
+        #widget.avatar-hidden #canvas-wrap {
+            display: none !important;
+        }
+        #widget.avatar-hidden .social-bar {
+            position: relative;
+            left: auto;
+            right: auto;
+            bottom: auto;
+            z-index: auto;
+            opacity: 1 !important;
+            pointer-events: auto !important;
+            align-self: flex-end;
+            width: auto;
+            padding: 0 0 8px 0;
+            justify-content: flex-end;
+        }
+        #widget.avatar-hidden .social-bar-track {
+            width: max-content;
+            min-width: min-content;
+        }
+        #widget.avatar-hidden .social-bar__hiyori {
+            display: inline-flex;
+        }
+        #widget.avatar-hidden #idle-toast {
+            opacity: 0 !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+        }
+        #widget.avatar-hidden #idle-toast.visible {
+            transform: translateX(-50%) translateY(-6px);
+        }
+        #widget.avatar-hidden .chat-overlay {
+            opacity: 0 !important;
+            pointer-events: none !important;
+        }
+
+        /* ── Chat overlay：底栏输入 + 中部留白；消息在 #chat-head-stack（人物头顶） */
+        .chat-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 100;
+            display: grid;
+            grid-template-rows: 1fr auto;
+            grid-template-columns: 1fr;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity var(--ui-t-reveal) var(--ui-ease-standard);
+        }
+        #widget.state-chat .chat-overlay {
+            pointer-events: auto;
+            opacity: 1;
+        }
+
+        .chat-close {
+            position: absolute;
+            top: var(--ui-space-2);
+            right: var(--ui-space-2);
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            border: 1px solid var(--ui-border);
+            background: var(--ui-surface-elevated);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--ui-shadow-sm);
+            cursor: pointer;
+            font-size: 11px;
+            color: var(--ui-text-secondary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 12;
+            transition: background var(--ui-t-micro) var(--ui-ease-standard), transform var(--ui-t-micro) var(--ui-spring-soft), box-shadow var(--ui-t-micro) var(--ui-ease-standard);
+        }
+        .chat-close:hover {
+            background: #fff;
+            transform: scale(1.06);
+            box-shadow: 0 4px 16px rgba(91, 92, 240, 0.12);
+        }
+        .chat-close:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        /* 对话气泡：在 overlay 内锚于顶部居中（人物头顶），仅展示最近一轮 AI + 加载 */
+        #chat-head-stack {
+            position: absolute;
+            top: var(--idle-toast-top);
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(var(--chat-head-max-w), calc(100% - 72px));
+            max-width: calc(100% - 72px);
+            min-width: 0;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 6px;
+            padding: 4px 0 0;
+            z-index: 5;
+            pointer-events: none;
+            max-height: var(--head-stack-max-h);
+            overflow: hidden;
+        }
+        #chat-head-stack #chat-current {
+            pointer-events: none;
+            -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent);
+            mask-image: linear-gradient(to bottom, #000 82%, transparent);
+        }
+
+        /* ── 往期按钮（✕ 左侧的圆形 icon 按钮） */
+        .history-btn {
+            position: absolute;
+            top: var(--ui-space-2);
+            right: calc(var(--ui-space-2) + 26px + 6px);
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            border: 1px solid var(--ui-border);
+            background: var(--ui-surface-elevated);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--ui-shadow-sm);
+            cursor: pointer;
+            color: var(--ui-text-secondary);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 12;
+            padding: 0;
+            transition:
+                background var(--ui-t-micro) var(--ui-ease-standard),
+                transform var(--ui-t-micro) var(--ui-spring-soft),
+                box-shadow var(--ui-t-micro) var(--ui-ease-standard);
+        }
+        .history-btn.is-visible { display: inline-flex; }
+        .history-btn:hover {
+            background: #fff;
+            transform: scale(1.06);
+            box-shadow: 0 4px 16px rgba(91, 92, 240, 0.12);
+        }
+        .history-btn:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+        .history-btn__icon {
+            width: 14px;
+            height: 14px;
+            display: block;
+        }
+        .history-btn__badge {
+            position: absolute;
+            top: -4px;
+            right: -4px;
+            min-width: 15px;
+            height: 15px;
+            padding: 0 4px;
+            border-radius: 999px;
+            background: var(--accent);
+            color: #fff;
+            font-size: 9px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            line-height: 15px;
+            text-align: center;
+            box-shadow: 0 0 0 2px var(--ui-surface-elevated);
+        }
+
+        /* ── 往期经典气泡面板（点击后覆盖于对话层之上；底部留 24px 露出输入栏） */
+        .history-modal {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 24px;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            background: rgba(255, 255, 255, 0.98);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(6px);
+            transition:
+                opacity var(--ui-t-reveal) var(--ui-ease-standard),
+                transform var(--ui-t-reveal) var(--ui-spring-soft),
+                visibility 0s linear var(--ui-t-reveal);
+            overflow: hidden;
+        }
+        .history-modal.is-open {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0);
+            transition:
+                opacity var(--ui-t-reveal) var(--ui-ease-standard),
+                transform var(--ui-t-reveal) var(--ui-spring-soft),
+                visibility 0s linear 0s;
+        }
+        .history-modal__head {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 12px 8px;
+            border-bottom: 1px solid var(--ui-border);
+        }
+        .history-modal__title {
+            font-size: var(--ui-font-caption, 12px);
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            color: var(--ui-text, #0f172a);
+            margin: 0;
+        }
+        .history-modal__title-count {
+            margin-left: 6px;
+            font-weight: 600;
+            color: var(--ui-text-secondary, #475569);
+        }
+        .history-modal__close {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            border: 1px solid var(--ui-border);
+            background: transparent;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            color: var(--ui-text-secondary);
+            transition:
+                background var(--ui-t-micro) var(--ui-ease-standard),
+                transform var(--ui-t-micro) var(--ui-spring-soft);
+        }
+        .history-modal__close:hover {
+            background: rgba(15, 23, 42, 0.04);
+            transform: scale(1.06);
+        }
+        .history-modal__close:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+        .history-modal__list {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 10px 12px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            scrollbar-width: thin;
+        }
+        .history-modal__list::-webkit-scrollbar { width: 6px; }
+        .history-modal__list::-webkit-scrollbar-thumb {
+            background: rgba(15, 23, 42, 0.18);
+            border-radius: 3px;
+        }
+        .history-modal__empty {
+            font-size: var(--ui-font-caption, 12px);
+            color: var(--ui-text-muted, #94a3b8);
+            text-align: center;
+            padding: 24px 8px;
+        }
+        .history-modal .msg-bubble {
+            animation: none;
+        }
+
+        #chat-current {
+            flex: 0 1 auto;
+            min-height: 0;
+            max-height: var(--head-stack-max-h);
+            min-width: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            scrollbar-width: none;
+        }
+        #chat-current::-webkit-scrollbar { display: none; }
+
+        .chat-col--spacer {
+            grid-row: 1;
+            min-height: 0;
+            pointer-events: none;
+        }
+
+        .msg-bubble {
+            max-width: min(92%, calc(100% - 4px));
+            box-sizing: border-box;
+            padding: var(--ui-space-2) var(--ui-space-3);
+            border-radius: var(--ui-radius-md);
+            font-size: var(--ui-font-chat);
+            line-height: 1.5;
+            animation: bubbleIn var(--ui-t-bubble-in) var(--ui-spring-soft) both;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+        }
+        #chat-head-stack .msg-bubble {
+            max-width: 100%;
+            padding: 8px 11px;
+            font-size: var(--ui-font-chat);
+            line-height: 1.48;
+            border-radius: 12px;
+        }
+        #chat-head-stack .msg-typing {
+            padding: 8px 11px;
+            font-size: var(--ui-font-chat);
+            border-radius: 12px;
+        }
+        @keyframes bubbleIn {
+            from { opacity: 0; transform: translateY(10px) scale(0.94); }
+            to   { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        .msg-ai {
+            align-self: flex-start;
+            background: var(--bubble-ai-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--ui-shadow-sm);
+            border: 1px solid var(--ui-border);
+            border-bottom-left-radius: var(--ui-space-2);
+            color: var(--ui-text);
+        }
+        .msg-user {
+            align-self: flex-end;
+            background: var(--bubble-user-bg);
+            border-bottom-right-radius: var(--ui-space-2);
+            color: var(--user-bubble-ink);
+        }
+        .msg-typing {
+            align-self: flex-start;
+            background: var(--bubble-ai-bg);
+            padding: var(--ui-space-2) var(--ui-space-4);
+            border-radius: var(--ui-radius-md);
+            border: 1px solid var(--ui-border);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+        .msg-typing .dots { display: flex; gap: 5px; }
+        .msg-typing .dots span {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--ui-text-muted);
+            animation: dotPulse var(--ui-t-typing-dot) ease-in-out infinite;
+        }
+        .msg-typing .dots span:nth-child(2) { animation-delay: 0.15s; }
+        .msg-typing .dots span:nth-child(3) { animation-delay: 0.3s; }
+        @keyframes dotPulse {
+            0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+            40% { transform: scale(1); opacity: 1; }
+        }
+
+        .chat-input-bar {
+            grid-row: 2;
+            flex-shrink: 0;
+            padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-2);
+            display: flex;
+            align-items: center;
+            gap: var(--ui-space-2);
+            pointer-events: auto;
+            z-index: 11;
+        }
+        .chat-input-bar input {
+            flex: 1;
+            height: 38px;
+            padding: 0 var(--ui-space-3);
+            border: 1.5px solid var(--ui-border-strong);
+            border-radius: var(--ui-radius-pill);
+            background: var(--ui-surface-elevated);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            font-size: var(--ui-font-chat);
+            outline: none;
+            color: var(--ui-text);
+            transition: border-color var(--ui-t-micro) var(--ui-ease-standard), box-shadow var(--ui-t-micro) var(--ui-ease-standard);
+        }
+        .chat-input-bar input:focus {
+            border-color: var(--accent);
+            box-shadow: var(--ui-ring);
+        }
+        .chat-input-bar input::placeholder {
+            color: var(--ui-text-muted);
+        }
+        .chat-input-bar button {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            border: none;
+            background: var(--accent);
+            color: #fff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            transition: filter var(--ui-t-micro) var(--ui-ease-standard), transform var(--ui-t-micro) var(--ui-spring-soft);
+        }
+        .chat-input-bar button:hover:not(:disabled) {
+            filter: brightness(1.06);
+        }
+        .chat-input-bar button:active:not(:disabled) {
+            transform: scale(0.96);
+        }
+        .chat-input-bar button:focus-visible {
+            box-shadow: var(--ui-ring);
+        }
+        .chat-input-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .chat-input-bar button svg { width: 16px; height: 16px; }
+    </style>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/5.3.12/pixi.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/live2dcubismcore@1.0.2/live2dcubismcore.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js"></script>
+    <script src="config.js"></script>
+</head>
+<body>
+
+<div class="demo-bg">
+    <div class="demo-site">
+        <header class="demo-site__header">
+            <div class="demo-site__brand">
+                <span class="demo-site__mark" aria-hidden="true"></span>
+                <span>Live2D 数字人实验室</span>
+            </div>
+            <nav class="demo-site__nav" aria-label="演示站内导航">
+                <a href="#pipeline">管线</a>
+                <a href="#features">能力</a>
+                <a href="#stack">技术栈</a>
+                <a href="#compliance">合规</a>
+            </nav>
+        </header>
+
+        <main>
+            <section class="demo-site__hero" id="top">
+                <p class="demo-site__eyebrow">Live2D Cubism × 实时渲染</p>
+                <h1 class="demo-site__h1">用 Live2D 做会动、会聊的 AI 数字人</h1>
+                <p class="demo-site__lead">
+                    本页为演示背景：底层是真实可滚动的落地页结构；右下角浮层为基于 <strong>PixiJS + pixi-live2d-display</strong> 的实时模型，
+                    对话由 Gemini 多模态 API 驱动。适合作为官网、活动页或产品内嵌「品牌数字员工」的版式参考。
+                </p>
+                <div class="demo-site__cta">
+                    <span class="demo-site__btn demo-site__btn--primary">预约技术交流（演示）</span>
+                    <span class="demo-site__btn demo-site__btn--ghost">下载方案 PDF（演示）</span>
+                </div>
+            </section>
+
+            <div class="demo-site__strip" role="presentation">
+                <span><strong>Live2D Cubism 4</strong> 模型驱动</span>
+                <span aria-hidden="true">·</span>
+                <span><strong>WebGL</strong> 抗锯齿与透明画布</span>
+                <span aria-hidden="true">·</span>
+                <span><strong>流式对话</strong> 与情绪标签</span>
+            </div>
+
+            <section class="demo-site__section" id="pipeline">
+                <h2>从原画到线上：一条可落地的管线</h2>
+                <div class="demo-site__grid">
+                    <article class="demo-site__card">
+                        <h3>建模与绑定</h3>
+                        <p>在 Cubism Editor 中完成网格、物理与参数；导出 model3.json / moc3 等资源，与运行时 SDK 对齐。</p>
+                    </article>
+                    <article class="demo-site__card">
+                        <h3>Web 运行时</h3>
+                        <p>通过 Pixi 舞台挂载 Live2DModel，按容器尺寸自适应缩放与锚点，兼顾 Retina 与窗口缩放。</p>
+                    </article>
+                    <article class="demo-site__card">
+                        <h3>AI 层</h3>
+                        <p>大模型负责自然语言与 JSON 情绪输出；前端映射到 motion 组，形成「说话 + 表情」同步体验。</p>
+                    </article>
+                    <article class="demo-site__card">
+                        <h3>产品化</h3>
+                        <p>悬浮挂件、对话态布局、待机话术与调试面板等，可替换为你的品牌组件与埋点策略。</p>
+                    </article>
+                </div>
+            </section>
+
+            <section class="demo-site__section" id="features">
+                <h2>能力亮点（与本 Demo 对应）</h2>
+                <div class="demo-site__cols">
+                    <div>
+                        <p>
+                            数字人并非「一张立绘」：Live2D 提供参数化形变与物理，使角色在 Idle、Hover、对话之间保持连续动效；
+                            与纯 SVG/CSS 相比，更适合需要表演张力的品牌场景。
+                        </p>
+                    </div>
+                    <div>
+                        <p>本示例已集成：</p>
+                        <ul class="demo-site__list">
+                            <li>画布内交互按钮与社交栏布局</li>
+                            <li>对话层与历史折叠存档</li>
+                            <li>主动发言气泡与调试控制台（含动作映射 / 运行时说明）</li>
+                            <li>人物演示隐藏（仅保留恢复控件）</li>
+                        </ul>
+                    </div>
+                </div>
+            </section>
+
+            <section class="demo-site__section" id="stack">
+                <h2>技术栈说明</h2>
+                <div class="demo-site__cols">
+                    <div>
+                        <p>
+                            <strong>渲染：</strong>PixiJS 5.x 与 pixi-live2d-display（Cubism 4 核心由 live2dcubismcore 提供）。
+                            <strong>对话：</strong>Google Gemini REST；密钥置于 <code>config.js</code>，勿提交仓库。
+                        </p>
+                    </div>
+                    <div>
+                        <p>
+                            <strong>扩展方向：</strong>口型同步（WAV + lip sync）、多角色切换、RTC 数字人、与企业 SSO / 工单系统对接等，
+                            均可在此架构上增量演进。
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="demo-site__section" id="compliance">
+                <h2>合规与体验提示</h2>
+                <p class="demo-site__lead demo-site__lead--tight">
+                    对外上线前请完成隐私政策、用户协议、未成年人保护与内容安全审核；本页文案与按钮仅为版式演示，不产生真实预约或下载行为。
+                    右下浮层为可交互组件，滚动本页时数字人仍保持固定，便于模拟「官网 + 助手」的常见布局。
+                </p>
+            </section>
+        </main>
+
+        <footer class="demo-site__footer">
+            <span>© 演示用途 · Live2D 数字人实验室</span>
+            <span>模型：桃濑日和（Cubism 示例） · 背景页为静态 HTML</span>
+        </footer>
+    </div>
+</div>
+
+<div id="demo-panel" class="ic-debug collapsed">
+    <button type="button" class="ic-debug__head" id="demo-panel-toggle" aria-expanded="false" aria-controls="demo-panel-content" aria-label="展开演示控制面板">
+        <span class="ic-debug__gear" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+        </span>
+        <span class="ic-debug__meta">
+            <span class="ic-debug__title">
+                <span class="title-full">调试面板</span>
+                <span class="title-short">调试面板</span>
+            </span>
+            <span class="ic-debug__subtitle">布局 · 缩放 · 主动发言 · 动作 / 运行时</span>
+        </span>
+        <span class="ic-debug__chev" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </span>
+    </button>
+    <div id="demo-panel-content" class="ic-debug__sheet" role="region" aria-labelledby="demo-panel-toggle" aria-hidden="true">
+        <div class="ic-debug__body">
+            <nav class="ic-debug__nav" aria-label="调试分区">
+                <details class="ic-debug__seg">
+                    <summary class="ic-debug__seg-head">
+                        <span class="ic-debug__seg-row">
+                            <span class="ic-debug__idx">01</span>
+                            <span class="ic-debug__seg-title">布局与显示</span>
+                        </span>
+                    </summary>
+                    <div class="ic-debug__seg-body">
+                        <div class="ic-debug__seg-inner">
+                            <div class="ic-debug__stack">
+                                <div class="ic-debug__field">
+                                    <div class="ic-debug__field-head">
+                                        <span class="ic-debug__field-label">人物位置</span>
+                                    </div>
+                                    <select id="demo-pos" class="ic-debug__select" aria-label="人物位置">
+                                        <option value="left">左</option>
+                                        <option value="center">中</option>
+                                        <option value="right" selected>右</option>
+                                    </select>
+                                </div>
+                                <label class="ic-debug__switch">
+                                    <span class="ic-debug__switch-text">社区栏常驻显示（仅 Idle / Hover；进入对话后仍隐藏）</span>
+                                    <span class="ic-debug__switch-ui">
+                                        <input type="checkbox" id="demo-social-always" class="ic-debug__switch-input" />
+                                        <span class="ic-debug__switch-track">
+                                            <span class="ic-debug__switch-thumb"></span>
+                                        </span>
+                                    </span>
+                                </label>
+                                <label class="ic-debug__switch">
+                                    <span class="ic-debug__switch-text">人物演示隐藏（仅右下角社区栏 +「👋 Hiyori」唤出）</span>
+                                    <span class="ic-debug__switch-ui">
+                                        <input type="checkbox" id="demo-avatar-hidden" class="ic-debug__switch-input" />
+                                        <span class="ic-debug__switch-track">
+                                            <span class="ic-debug__switch-thumb"></span>
+                                        </span>
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+                <details class="ic-debug__seg">
+                    <summary class="ic-debug__seg-head">
+                        <span class="ic-debug__seg-row">
+                            <span class="ic-debug__idx">02</span>
+                            <span class="ic-debug__seg-title">缩放</span>
+                        </span>
+                    </summary>
+                    <div class="ic-debug__seg-body">
+                        <div class="ic-debug__seg-inner">
+                            <div class="ic-debug__stack">
+                                <div class="ic-debug__field">
+                                    <div class="ic-debug__field-head">
+                                        <span class="ic-debug__field-label">Widget 缩放</span>
+                                        <span class="ic-debug__field-val" id="demo-w-val">100%</span>
+                                    </div>
+                                    <input type="range" id="demo-widget-scale" class="ic-debug__range" min="70" max="130" value="100" step="1" aria-label="Widget 缩放" />
+                                </div>
+                                <div class="ic-debug__field">
+                                    <div class="ic-debug__field-head">
+                                        <span class="ic-debug__field-label">人物缩放</span>
+                                        <span class="ic-debug__field-val" id="demo-m-val">100%</span>
+                                    </div>
+                                    <input type="range" id="demo-model-scale" class="ic-debug__range" min="70" max="130" value="100" step="1" aria-label="人物缩放" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+                <details class="ic-debug__seg">
+                    <summary class="ic-debug__seg-head">
+                        <span class="ic-debug__seg-row">
+                            <span class="ic-debug__idx">03</span>
+                            <span class="ic-debug__seg-title">主动发言</span>
+                        </span>
+                    </summary>
+                    <div class="ic-debug__seg-body">
+                        <div class="ic-debug__seg-inner">
+                            <div class="ic-debug__stack">
+                                <p class="ic-debug__hint"><strong>主动发言</strong>：仅在<strong>非对话</strong>态定时轮询；本标签页<strong>首次</strong>从「开场」库随机一条，之后约 <strong>35% 引导 / 65% 待机</strong>，间隔约 <strong>22～50 秒</strong>。气泡贴挂件顶部（<code>top: 2px</code>），并限制最多 2 行（<code>-webkit-line-clamp</code>），以免盖住人物头部；<code>z-index</code> 高于对话层。</p>
+                                <div class="ic-debug__actions">
+                                    <select id="demo-chirp-type" class="ic-debug__select" aria-label="手动播一条话术类型">
+                                        <option value="auto">按自动规则（与定时相同）</option>
+                                        <option value="welcome">开场话术</option>
+                                        <option value="engage">引导话术</option>
+                                        <option value="idle">待机话术</option>
+                                    </select>
+                                    <button type="button" id="demo-chirp-now">立即触发主动发言</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+                <details class="ic-debug__seg">
+                    <summary class="ic-debug__seg-head">
+                        <span class="ic-debug__seg-row">
+                            <span class="ic-debug__idx">04</span>
+                            <span class="ic-debug__seg-title">动作映射与运行时</span>
+                        </span>
+                    </summary>
+                    <div class="ic-debug__seg-body">
+                        <div class="ic-debug__seg-inner">
+                            <div class="ic-debug__stack">
+                                <p class="ic-debug__hint">
+                                    <strong>Gemini 情绪 JSON</strong>：模型须在回复<strong>最末尾</strong>输出
+                                    <code>{"emotion":"…"}</code>（与 <code>SYSTEM_PROMPT</code> 一致）。前端
+                                    <code>parseResponse</code> 解析后查运行时映射表（下表），再调用
+                                    <code>model.motion(group, index)</code>。未知情绪回退为 <code>neutral</code>。
+                                    修改下方选项会写入 <code>localStorage</code> 键 <code>hiyori_demo_emotion_motion_map</code>，刷新后仍保留；「恢复默认」总按钮也会清空该键。
+                                </p>
+                                <div class="ic-debug__emo-map" id="demo-emo-map" aria-label="情绪到 Live2D motion 自定义">
+                                    <div class="ic-debug__emo-row">
+                                        <label class="ic-debug__emo-label" for="demo-emo-happy-group"><code>happy</code></label>
+                                        <select id="demo-emo-happy-group" class="ic-debug__select ic-debug__select--emo" aria-label="happy 动作组"></select>
+                                        <input type="number" id="demo-emo-happy-idx" class="ic-debug__num demo-emo-idx" min="0" max="9" step="1" value="1" aria-label="happy 组内索引" />
+                                    </div>
+                                    <div class="ic-debug__emo-row">
+                                        <label class="ic-debug__emo-label" for="demo-emo-shy-group"><code>shy</code></label>
+                                        <select id="demo-emo-shy-group" class="ic-debug__select ic-debug__select--emo" aria-label="shy 动作组"></select>
+                                        <input type="number" id="demo-emo-shy-idx" class="ic-debug__num demo-emo-idx" min="0" max="9" step="1" value="0" aria-label="shy 组内索引" />
+                                    </div>
+                                    <div class="ic-debug__emo-row">
+                                        <label class="ic-debug__emo-label" for="demo-emo-surprised-group"><code>surprised</code></label>
+                                        <select id="demo-emo-surprised-group" class="ic-debug__select ic-debug__select--emo" aria-label="surprised 动作组"></select>
+                                        <input type="number" id="demo-emo-surprised-idx" class="ic-debug__num demo-emo-idx" min="0" max="9" step="1" value="0" aria-label="surprised 组内索引" />
+                                    </div>
+                                    <div class="ic-debug__emo-row">
+                                        <label class="ic-debug__emo-label" for="demo-emo-sad-group"><code>sad</code></label>
+                                        <select id="demo-emo-sad-group" class="ic-debug__select ic-debug__select--emo" aria-label="sad 动作组"></select>
+                                        <input type="number" id="demo-emo-sad-idx" class="ic-debug__num demo-emo-idx" min="0" max="9" step="1" value="0" aria-label="sad 组内索引" />
+                                    </div>
+                                    <div class="ic-debug__emo-row">
+                                        <label class="ic-debug__emo-label" for="demo-emo-neutral-group"><code>neutral</code></label>
+                                        <select id="demo-emo-neutral-group" class="ic-debug__select ic-debug__select--emo" aria-label="neutral 动作组"></select>
+                                        <input type="number" id="demo-emo-neutral-idx" class="ic-debug__num demo-emo-idx" min="0" max="9" step="1" value="0" aria-label="neutral 组内索引" />
+                                    </div>
+                                    <div class="ic-debug__emo-row">
+                                        <label class="ic-debug__emo-label" for="demo-emo-thinking-group"><code>thinking</code></label>
+                                        <select id="demo-emo-thinking-group" class="ic-debug__select ic-debug__select--emo" aria-label="thinking 动作组"></select>
+                                        <input type="number" id="demo-emo-thinking-idx" class="ic-debug__num demo-emo-idx" min="0" max="9" step="1" value="2" aria-label="thinking 组内索引" />
+                                    </div>
+                                </div>
+                                <button type="button" id="demo-emo-reset">仅恢复情绪映射默认</button>
+                                <table class="ic-debug__motion-table" aria-label="本模型 motion 组与条数参考">
+                                    <thead>
+                                        <tr><th scope="col">组名</th><th scope="col">条数</th><th scope="col">备注</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr><td><code>Idle</code></td><td>3</td><td>索引 0–2（m01 / m02 / m05）</td></tr>
+                                        <tr><td><code>Flick</code></td><td>1</td><td>索引 0（m03）</td></tr>
+                                        <tr><td><code>FlickDown</code></td><td>1</td><td>索引 0（m04）</td></tr>
+                                        <tr><td><code>Tap</code></td><td>1</td><td>索引 0（m06）</td></tr>
+                                        <tr><td><code>Tap@Body</code></td><td>1</td><td>索引 0（m07）</td></tr>
+                                        <tr><td><code>Flick@Body</code></td><td>1</td><td>索引 0（m08）</td></tr>
+                                    </tbody>
+                                </table>
+                                <p class="ic-debug__hint">
+                                    <strong>画布圆泡（Hover）</strong>：<code>greet</code> → <code>motion('Idle', 1)</code>；
+                                    <code>poke</code> → <code>motion('Tap@Body', 0)</code>；<code>chat</code> →
+                                    <code>setState('chat')</code> 进入对话层。
+                                </p>
+                                <p class="ic-debug__hint">
+                                    <strong>对话主路径</strong>：<code>enterChat</code> 时播 <code>Idle, 1</code>；
+                                    发送 <code>handleSend</code> 先 <code>Idle, 2</code>（思考）→ 请求 Gemini → 成功后按上表播情绪动作，并用定时器改
+                                    <code>ParamMouthOpenY</code> 做简易口型；最近一轮 AI 气泡锚在 <code>#chat-head-stack</code>（仅当前轮，不显示用户气泡、头部不被盖住），历史走 <code>#history-btn</code> → <code>#history-modal</code> 经典气泡面板；失败时 <code>FlickDown, 0</code> 并回滚本轮 user 消息（API 上下文）。
+                                </p>
+                                <p class="ic-debug__hint">
+                                    <strong>主动发言</strong>：<code>showIdleToast</code> 内随机 <code>Idle, 0</code> 或 <code>Idle, 1</code>；
+                                    与 <code>scheduleIdleChirp</code> 定时器联动（非对话、非隐藏人物时轮询）。
+                                </p>
+                                <p class="ic-debug__hint">
+                                    <strong>状态机</strong>：<code>idle</code> / <code>hover</code> / <code>chat</code> 对应
+                                    <code>#widget.state-*</code>；Hover 离开约 <code>HOVER_LEAVE_MS</code> ms 回 idle。
+                                    <strong>布局</strong>：<code>layoutLive2D</code> 算 <code>idleScaleBase</code>、脚底贴画布底、Hover 用
+                                    <code>HOVER_SCALE</code> 防裁切；<code>ResizeObserver</code>（canvas + canvas-wrap）与
+                                    <code>resize</code> 触发 <code>scheduleLayoutLive2D</code>；进/出对话等宽度过渡结束后再次吸附。
+                                </p>
+                                <p class="ic-debug__hint ic-debug__hint--docref">
+                                    资产级动作说明见仓库 <code>docs/MOTIONS.md</code>（与 Cubism 导出文件名对应，便于对照改表）。
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+            </nav>
+        </div>
+        <footer class="ic-debug__dock">
+            <button type="button" id="demo-reset" title="清除本地记录并恢复为 config 默认">恢复默认</button>
+        </footer>
+    </div>
+</div>
+
+<div id="widget" class="state-idle">
+    <div id="widget-inner">
+        <div id="canvas-wrap">
+            <canvas id="avatar-canvas"></canvas>
+            <div class="hover-menu" id="hover-menu">
+                <button type="button" class="bubble-btn" data-action="greet" aria-label="打招呼">👋 <span class="tooltip">打招呼</span></button>
+                <button type="button" class="bubble-btn" data-action="poke" aria-label="戳一戳">👆 <span class="tooltip">戳一戳</span></button>
+                <button type="button" class="bubble-btn" data-action="chat" aria-label="对话">💬 <span class="tooltip">对话</span></button>
+            </div>
+        </div>
+        <div class="social-bar" id="social-bar">
+            <div class="social-bar-track" role="group" aria-label="社区链接与唤出人物">
+                <a href="#" title="X" aria-label="X">X</a>
+                <a href="#" title="YouTube" aria-label="YouTube">YT</a>
+                <a href="#" title="Discord" aria-label="Discord">DC</a>
+                <a href="#" title="Instagram" aria-label="Instagram">IG</a>
+                <button type="button" id="avatar-reveal-btn" class="social-bar__hiyori" aria-label="唤出日和 Hiyori">👋 Hiyori</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="idle-toast" aria-live="polite"></div>
+
+    <div class="chat-overlay" id="chat-overlay">
+        <div id="chat-head-stack" aria-live="polite" aria-label="当前对话">
+            <div id="chat-current"></div>
+        </div>
+        <button type="button" class="history-btn" id="history-btn" aria-label="查看往期对话" aria-haspopup="dialog" aria-expanded="false" aria-controls="history-modal">
+            <svg class="history-btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                <polyline points="3 3 3 8 8 8"/>
+                <path d="M12 7v5l3 2"/>
+            </svg>
+            <span class="history-btn__badge" id="history-btn-badge">0</span>
+        </button>
+        <button type="button" class="chat-close" id="chat-close" aria-label="关闭对话">✕</button>
+        <div class="chat-col--spacer"></div>
+        <div class="chat-input-bar">
+            <input type="text" id="chat-input" placeholder="输入消息..." autocomplete="off" />
+            <button type="button" id="chat-send" aria-label="发送">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+        </div>
+        <div class="history-modal" id="history-modal" role="dialog" aria-modal="false" aria-labelledby="history-modal-title" hidden>
+            <div class="history-modal__head">
+                <h3 class="history-modal__title" id="history-modal-title">往期对话 <span class="history-modal__title-count" id="history-modal-count"></span></h3>
+                <button type="button" class="history-modal__close" id="history-modal-close" aria-label="关闭往期对话">✕</button>
+            </div>
+            <div class="history-modal__list" id="history-modal-list"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    const cfg = window.HIYORI_CONFIG;
+    if (!cfg || !cfg.GEMINI_API_KEY || cfg.GEMINI_API_KEY === 'YOUR_API_KEY_HERE') {
+        document.body.insertAdjacentHTML('afterbegin',
+            '<div class="config-missing">请先复制 <code>config.example.js</code> 为 <code>config.js</code> 并填入 Gemini API Key</div>');
+    }
+
+    const LS_POS = 'hiyori_demo_pos';
+    const LS_W = 'hiyori_demo_widget_scale';
+    const LS_M = 'hiyori_demo_model_scale';
+    const LS_SOCIAL_ALWAYS = 'hiyori_demo_social_always';
+    const LS_EMOTION_MAP = 'hiyori_demo_emotion_motion_map';
+
+    const POSITION = cfg?.POSITION || 'right';
+    const GEMINI_MODEL = cfg?.GEMINI_MODEL || 'gemini-2.5-flash';
+    const GEMINI_KEY = cfg?.GEMINI_API_KEY || '';
+    const GEMINI_BASE = (cfg?.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+    const GEMINI_URL = `${GEMINI_BASE}/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_KEY}`;
+
+    const widget = document.getElementById('widget');
+    const canvas = document.getElementById('avatar-canvas');
+    const hoverMenu = document.getElementById('hover-menu');
+    const chatCurrent = document.getElementById('chat-current');
+    const chatInput = document.getElementById('chat-input');
+    const chatSend = document.getElementById('chat-send');
+    const chatClose = document.getElementById('chat-close');
+    const historyBtn = document.getElementById('history-btn');
+    const historyBadge = document.getElementById('history-btn-badge');
+    const historyModal = document.getElementById('history-modal');
+    const historyModalClose = document.getElementById('history-modal-close');
+    const historyModalList = document.getElementById('history-modal-list');
+    const historyModalCount = document.getElementById('history-modal-count');
+    const idleToast = document.getElementById('idle-toast');
+    const demoPos = document.getElementById('demo-pos');
+    const demoW = document.getElementById('demo-widget-scale');
+    const demoM = document.getElementById('demo-model-scale');
+    const demoWVal = document.getElementById('demo-w-val');
+    const demoMVal = document.getElementById('demo-m-val');
+    const demoPanel = document.getElementById('demo-panel');
+    const demoToggle = document.getElementById('demo-panel-toggle');
+    const demoPanelContent = document.getElementById('demo-panel-content');
+    const demoSocialAlways = document.getElementById('demo-social-always');
+    const demoAvatarHidden = document.getElementById('demo-avatar-hidden');
+    const avatarRevealBtn = document.getElementById('avatar-reveal-btn');
+    function applySocialBarAlways(on) {
+        widget.classList.toggle('social-bar-always', Boolean(on));
+    }
+    function syncDemoPanelUi() {
+        const collapsed = demoPanel.classList.contains('collapsed');
+        demoToggle.setAttribute('aria-expanded', String(!collapsed));
+        demoToggle.setAttribute('aria-label', collapsed ? '展开演示控制面板' : '折叠演示控制面板');
+        if (demoPanelContent) demoPanelContent.setAttribute('aria-hidden', collapsed ? 'true' : 'false');
+    }
+    demoToggle.addEventListener('click', () => {
+        demoPanel.classList.toggle('collapsed');
+        syncDemoPanelUi();
+    });
+    syncDemoPanelUi();
+
+    /** Gemini 情绪 → Live2D motion；可在调试面板 04 修改并持久化到 localStorage */
+    const DEFAULT_EMOTION_MOTION_MAP = {
+        happy: { group: 'Idle', index: 1 },
+        shy: { group: 'Tap@Body', index: 0 },
+        surprised: { group: 'Flick', index: 0 },
+        sad: { group: 'FlickDown', index: 0 },
+        neutral: { group: 'Idle', index: 0 },
+        thinking: { group: 'Idle', index: 2 },
+    };
+    const MOTION_GROUPS_ORDER = ['Idle', 'Flick', 'FlickDown', 'Tap', 'Tap@Body', 'Flick@Body'];
+    const EMOTION_MAP_KEYS = Object.keys(DEFAULT_EMOTION_MOTION_MAP);
+
+    function cloneDefaultEmotionMotionMap() {
+        return JSON.parse(JSON.stringify(DEFAULT_EMOTION_MOTION_MAP));
+    }
+    function loadEmotionMotionMapFromLs() {
+        try {
+            const raw = localStorage.getItem(LS_EMOTION_MAP);
+            if (!raw) return cloneDefaultEmotionMotionMap();
+            const parsed = JSON.parse(raw);
+            const out = cloneDefaultEmotionMotionMap();
+            for (const k of EMOTION_MAP_KEYS) {
+                const p = parsed[k];
+                if (!p || typeof p.group !== 'string') continue;
+                if (MOTION_GROUPS_ORDER.indexOf(p.group) < 0) continue;
+                const idx = Math.floor(Number(p.index));
+                if (!Number.isFinite(idx) || idx < 0 || idx > 9) continue;
+                out[k] = { group: p.group, index: idx };
+            }
+            return out;
+        } catch (_) {
+            return cloneDefaultEmotionMotionMap();
+        }
+    }
+    let emotionMotionMap = loadEmotionMotionMapFromLs();
+
+    function syncEmotionMapUiFromData() {
+        for (const k of EMOTION_MAP_KEYS) {
+            const sel = document.getElementById('demo-emo-' + k + '-group');
+            const num = document.getElementById('demo-emo-' + k + '-idx');
+            if (!sel || !num) return;
+            sel.value = emotionMotionMap[k].group;
+            num.value = String(emotionMotionMap[k].index);
+        }
+    }
+    function readEmotionMapFromUi() {
+        const out = cloneDefaultEmotionMotionMap();
+        for (const k of EMOTION_MAP_KEYS) {
+            const sel = document.getElementById('demo-emo-' + k + '-group');
+            const num = document.getElementById('demo-emo-' + k + '-idx');
+            if (!sel || !num) continue;
+            let g = sel.value;
+            if (MOTION_GROUPS_ORDER.indexOf(g) < 0) g = DEFAULT_EMOTION_MOTION_MAP[k].group;
+            let idx = Math.floor(Number(num.value));
+            if (!Number.isFinite(idx)) idx = DEFAULT_EMOTION_MOTION_MAP[k].index;
+            idx = Math.max(0, Math.min(9, idx));
+            out[k] = { group: g, index: idx };
+        }
+        return out;
+    }
+    function saveEmotionMotionMapToLs(map) {
+        try {
+            const slim = {};
+            for (const k of EMOTION_MAP_KEYS) slim[k] = { group: map[k].group, index: map[k].index };
+            localStorage.setItem(LS_EMOTION_MAP, JSON.stringify(slim));
+        } catch (_) {}
+    }
+    function bindEmotionMapPanel() {
+        const root = document.getElementById('demo-emo-map');
+        if (!root) return;
+        for (const k of EMOTION_MAP_KEYS) {
+            const sel = document.getElementById('demo-emo-' + k + '-group');
+            if (!sel || sel.options.length) continue;
+            for (let i = 0; i < MOTION_GROUPS_ORDER.length; i++) {
+                const g = MOTION_GROUPS_ORDER[i];
+                const o = document.createElement('option');
+                o.value = g;
+                o.textContent = g;
+                sel.appendChild(o);
+            }
+        }
+        syncEmotionMapUiFromData();
+        function commitEmotionMapFromUi() {
+            emotionMotionMap = readEmotionMapFromUi();
+            saveEmotionMotionMapToLs(emotionMotionMap);
+        }
+        root.addEventListener('change', commitEmotionMapFromUi);
+        root.addEventListener('input', (e) => {
+            if (e.target && e.target.classList && e.target.classList.contains('demo-emo-idx')) {
+                commitEmotionMapFromUi();
+            }
+        });
+        const rst = document.getElementById('demo-emo-reset');
+        if (rst) {
+            rst.addEventListener('click', () => {
+                localStorage.removeItem(LS_EMOTION_MAP);
+                emotionMotionMap = cloneDefaultEmotionMotionMap();
+                syncEmotionMapUiFromData();
+            });
+        }
+    }
+
+    widget.addEventListener('transitionend', (e) => {
+        if (e.target !== widget) return;
+        if (e.propertyName !== 'width' && e.propertyName !== 'height') return;
+        layoutLive2D();
+    });
+
+    if (demoSocialAlways) {
+        demoSocialAlways.checked = localStorage.getItem(LS_SOCIAL_ALWAYS) === '1';
+        applySocialBarAlways(demoSocialAlways.checked);
+        demoSocialAlways.addEventListener('change', () => {
+            const on = demoSocialAlways.checked;
+            localStorage.setItem(LS_SOCIAL_ALWAYS, on ? '1' : '0');
+            applySocialBarAlways(on);
+        });
+    }
+
+    function applyPosition(pos) {
+        widget.classList.remove('pos-left', 'pos-right', 'pos-center');
+        widget.classList.add('pos-' + pos);
+        const menuSide = pos === 'left' ? 'side-right' : 'side-left';
+        hoverMenu.classList.remove('side-left', 'side-right');
+        hoverMenu.classList.add(menuSide);
+    }
+
+    let demoWidgetScale = Number(localStorage.getItem(LS_W)) || 100;
+    let demoModelScale = Number(localStorage.getItem(LS_M)) || 100;
+    demoPos.value = localStorage.getItem(LS_POS) || POSITION;
+    demoW.value = demoWidgetScale;
+    demoM.value = demoModelScale;
+    demoWVal.textContent = demoWidgetScale + '%';
+    demoMVal.textContent = demoModelScale + '%';
+    syncIcDebugRangeFill(demoW);
+    syncIcDebugRangeFill(demoM);
+
+    function syncWidgetScaleCss() {
+        const s = demoWidgetScale / 100;
+        document.documentElement.style.setProperty('--demo-widget-scale', String(s));
+    }
+    /** 同步 WebKit 分段轨道上的已选比例（--ic-debug-range-p） */
+    function syncIcDebugRangeFill(rangeEl) {
+        if (!rangeEl || rangeEl.type !== 'range') return;
+        const min = Number(rangeEl.min);
+        const max = Number(rangeEl.max);
+        const v = Number(rangeEl.value);
+        const t = max > min ? ((v - min) / (max - min)) * 100 : 0;
+        rangeEl.style.setProperty('--ic-debug-range-p', t + '%');
+    }
+    syncWidgetScaleCss();
+
+    demoPos.addEventListener('change', () => {
+        localStorage.setItem(LS_POS, demoPos.value);
+        applyPosition(demoPos.value);
+    });
+    demoW.addEventListener('input', () => {
+        demoWidgetScale = Number(demoW.value);
+        demoWVal.textContent = demoWidgetScale + '%';
+        localStorage.setItem(LS_W, String(demoWidgetScale));
+        syncIcDebugRangeFill(demoW);
+        syncWidgetScaleCss();
+    });
+    demoM.addEventListener('input', () => {
+        demoModelScale = Number(demoM.value);
+        demoMVal.textContent = demoModelScale + '%';
+        localStorage.setItem(LS_M, String(demoModelScale));
+        syncIcDebugRangeFill(demoM);
+        applyModelScaleFromDemo();
+    });
+
+    document.getElementById('demo-reset').addEventListener('click', () => {
+        localStorage.removeItem(LS_POS);
+        localStorage.removeItem(LS_W);
+        localStorage.removeItem(LS_M);
+        localStorage.removeItem(LS_SOCIAL_ALWAYS);
+        localStorage.removeItem(LS_EMOTION_MAP);
+        if (demoSocialAlways) {
+            demoSocialAlways.checked = false;
+            applySocialBarAlways(false);
+        }
+        emotionMotionMap = cloneDefaultEmotionMotionMap();
+        syncEmotionMapUiFromData();
+        demoWidgetScale = 100;
+        demoModelScale = 100;
+        demoW.value = '100';
+        demoM.value = '100';
+        demoWVal.textContent = '100%';
+        demoMVal.textContent = '100%';
+        demoPos.value = POSITION;
+        syncIcDebugRangeFill(demoW);
+        syncIcDebugRangeFill(demoM);
+        syncWidgetScaleCss();
+        applyPosition(POSITION);
+        applyAvatarHidden(false);
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => layoutLive2D());
+        });
+    });
+
+    document.getElementById('demo-chirp-now').addEventListener('click', () => {
+        const type = document.getElementById('demo-chirp-type').value;
+        let line;
+        if (type === 'welcome') {
+            line = pick(LINES_WELCOME);
+        } else if (type === 'engage') {
+            line = pick(LINES_ENGAGEMENT);
+        } else if (type === 'idle') {
+            line = pick(LINES_IDLE);
+        } else {
+            const firstKey = 'hiyori_session_welcome_done';
+            if (!sessionStorage.getItem(firstKey)) {
+                sessionStorage.setItem(firstKey, '1');
+                line = pick(LINES_WELCOME);
+            } else {
+                line = pick(Math.random() < 0.35 ? LINES_ENGAGEMENT : LINES_IDLE);
+            }
+        }
+        showIdleToast(line);
+    });
+
+    applyPosition(demoPos.value);
+    bindEmotionMapPanel();
+
+    /** 话术库（结构对齐 Airi 默认话术库，角色改为桃濑日和，中文短句） */
+    const NAME = '日和';
+    const LINES_WELCOME = [
+        '嗨！我是' + NAME + '，你的小助手～欢迎来到粉丝小站呀！',
+        '你好呀！我是' + NAME + '，今天也要一起开心逛站哦！',
+        '欢迎欢迎！我是' + NAME + '，这里超多好玩的，慢慢看嘛～',
+        '嗨～我是' + NAME + '，陪你一起发现精彩内容好不好？',
+        '哈喽！我是' + NAME + '，让我带你逛逛这个粉丝天地吧！',
+        '你好！我是' + NAME + '，希望你在我的小站玩得开心呀！',
+        '初次见面！我是' + NAME + '，专门来给你加油打气的～',
+        '欢迎登船！我是' + NAME + '，今天想了解点什么呢？',
+        '嗨朋友！我是' + NAME + '，你的专属小导游上线啦！',
+        '你好呀！我是' + NAME + '，准备好一起探索了吗？',
+        '欢迎加入！我是' + NAME + '，精彩内容等你发现哦～',
+        '见到你真好！我是' + NAME + '，带你逛逛粉丝宇宙吧！',
+        '嗨！我是' + NAME + '，超开心你能来～',
+        '欢迎呀，粉丝小伙伴！我是' + NAME + '，一起嗨起来吧！',
+        '你好visitor！我是' + NAME + '，今天也要元气满满哦！'
+    ];
+    const LINES_ENGAGEMENT = [
+        '想第一时间收到动态？去关注一下社交媒体吧～🔔',
+        '别错过更新哦，视频站也有独家花絮呢！',
+        '喜欢的话点个关注嘛，我会偷偷开心的～',
+        '想收周报？可以订阅一下邮件通知哦！',
+        '日常小故事在动态里更新，要不要去看看？',
+        '保持联系呀，精彩常常藏在关注里～',
+        '想看更多？去订阅频道，惊喜会自己找来～',
+        '独家情报有时先发在社群里，记得跟紧哦！',
+        '错过会可惜的～点个关注就不怕漏啦！',
+        '想补档？关注之后历史内容也好找很多呢！',
+        '全平台关注一波，资讯不漏接～',
+        '新内容快上线啦，关注就能抢先看哦！',
+        '和同好一起玩吧，社群超热闹的～',
+        '新消息常常半夜偷袭…关注才不会错过！',
+        '实时动态在社媒更新最快，要不要瞄一眼？'
+    ];
+    const LINES_IDLE = [
+        '今天天气不错呢，适合慢慢逛站～☀️',
+        '你知道吗？我可喜欢跟粉丝聊天啦！',
+        '不急不急，内容很多，挑你喜欢的看就好～',
+        '小秘密：粉丝的支持就是我最大的动力呀！',
+        '外面阳光暖暖的，心情也会变好呢～',
+        '不知道看啥？画廊里有很多可爱瞬间哦！',
+        '安静的一小会儿…就像中场休息一样舒服～',
+        '小 trivia：猜猜我最喜欢的颜色是什么？嘻嘻～',
+        '粉丝越来越多啦，你也算一份子哦！',
+        '有时候停下来喘口气，也很棒对吧？',
+        '今天有点特别呢，说不定会有好事发生！',
+        '谢谢你在这里陪我，我会偷偷开心的～',
+        '生活里的小确幸，就像偶然刷到喜欢的图！',
+        '今晚星星很亮，希望你今天也顺顺利利！',
+        '深呼吸，放松一下，当粉丝要开开心心的呀！'
+    ];
+    /** 全部待机类话术（开场 + 引导 + 空闲），便于检索与统计；定时/手动仍按 LINES_* 分类使用 */
+    const IDLE_CHIRPS_ALL = LINES_WELCOME.concat(LINES_ENGAGEMENT, LINES_IDLE);
+
+    let state = 'idle';
+    let hoverTimer = null;
+    let model = null;
+    let app = null;
+    let lipSyncTimer = null;
+    let lipSyncStartTimer = 0;
+    let lipSyncStopTimer = 0;
+    let isSending = false;
+    let idleScaleBase = 1;
+    let idleScale = 1;
+    let idleX = 0, idleY = 0;
+    const HOVER_SCALE = 1.12;
+    const conversationHistory = [];
+    const chatRounds = [];
+    let welcomeShownInChat = false;
+    let idleBubbleTimer = null;
+
+    const SYSTEM_PROMPT = `你是桃濑日和（Momose Hiyori），一个活泼可爱的动漫少女。
+你说话简短、亲切、带一点俏皮，每句回复控制在1-3句话以内。
+你喜欢用可爱的语气词，比如"呢"、"呀"、"哦"、"嘻嘻"。
+在回复的最末尾，用JSON标注你此刻的情绪，格式为 {"emotion":"..."}
+可选情绪：happy, shy, surprised, sad, neutral, thinking
+注意：JSON必须是回复的最后一部分，前面是你的对话文本。`;
+
+    function getEffectiveIdleScale() {
+        const m = demoModelScale / 100;
+        const h = state === 'hover' ? HOVER_SCALE : 1;
+        return idleScaleBase * m * h;
+    }
+
+    function applyModelScaleFromDemo() {
+        if (!model || !app) return;
+        if (state === 'chat') {
+            scheduleLayoutLive2D();
+            return;
+        }
+        idleScale = getEffectiveIdleScale();
+        model.scale.set(idleScale);
+        model.x = idleX;
+        model.y = idleY;
+    }
+
+    /** 与浏览器布局同帧合并，避免 widget 过渡期间连续 resize 与 snap 撕裂 */
+    let layoutLive2DRaf = 0;
+    /** 画布刚脱离 display:none 或 #widget 宽高过渡中时，首几帧 client 尺寸常为 0，需重试否则会永远不 resize */
+    let layoutCanvasWaitFrames = 0;
+    /** 模型在 scale=1 下的包围尺寸；避免每帧 layout 时反复 setScale(1) 测量导致动作/贴图闪一下 */
+    let intrinsicModelW = 0;
+    let intrinsicModelH = 0;
+    function invalidateIntrinsicModelBounds() {
+        intrinsicModelW = 0;
+        intrinsicModelH = 0;
+        lastLayoutFingerprint = '';
+    }
+    function ensureIntrinsicModelBounds() {
+        if (!model) return false;
+        if (intrinsicModelW > 4 && intrinsicModelH > 4) return true;
+        const sx = model.scale.x;
+        const sy = model.scale.y;
+        model.scale.set(1, 1);
+        const mwRaw = model.width;
+        const mhRaw = model.height;
+        model.scale.set(sx, sy);
+        if (!Number.isFinite(mwRaw) || !Number.isFinite(mhRaw) || mwRaw < 4 || mhRaw < 4) return false;
+        intrinsicModelW = mwRaw;
+        intrinsicModelH = mhRaw;
+        return true;
+    }
+    /** 与上一帧布局输入相同则跳过重算，减少 snap 与 motion 打架 */
+    let lastLayoutFingerprint = '';
+    function scheduleLayoutLive2D() {
+        if (layoutLive2DRaf) return;
+        layoutLive2DRaf = requestAnimationFrame(() => {
+            layoutLive2DRaf = 0;
+            layoutLive2D();
+        });
+    }
+
+    function setState(next) {
+        if (state === next) return;
+        if (next === 'chat' && widget.classList.contains('avatar-hidden')) return;
+        const prev = state;
+        state = next;
+        widget.classList.remove('state-idle', 'state-hover', 'state-chat');
+        widget.classList.add('state-' + next);
+        hoverMenu.classList.toggle('visible', next === 'hover');
+
+        if (next === 'chat' && prev !== 'chat') enterChat();
+        if (prev === 'chat' && next !== 'chat') exitChat();
+
+        /* 进入/离开对话时 #widget 宽高在过渡；此时跑 animateModel 会与 layoutLive2D→snap 打架，Live2D 易糊。
+         * 仅在画布尺寸随布局稳定后由 layoutLive2D 吸附；Idle↔Hover 仍用插值。 */
+        if (next === 'chat') {
+            scheduleLayoutLive2D();
+        } else if (prev === 'chat') {
+            scheduleLayoutLive2D();
+        } else {
+            applyModelScaleFromDemo();
+            adjustModelForIdle();
+        }
+    }
+
+    let revealLayoutTimer = 0;
+    function applyAvatarHidden(on) {
+        widget.classList.toggle('avatar-hidden', Boolean(on));
+        if (demoAvatarHidden) demoAvatarHidden.checked = Boolean(on);
+        if (on) {
+            clearTimeout(revealLayoutTimer);
+            revealLayoutTimer = 0;
+            layoutCanvasWaitFrames = 0;
+            idleToast.classList.remove('visible');
+            clearTimeout(idleBubbleTimer);
+            if (state === 'chat') setState('idle');
+        } else {
+            layoutCanvasWaitFrames = 0;
+            void widget.offsetHeight;
+            scheduleLayoutLive2D();
+            requestAnimationFrame(() => {
+                void widget.offsetHeight;
+                layoutLive2D();
+            });
+            const durStr = getComputedStyle(document.documentElement)
+                .getPropertyValue('--widget-transition-dur')
+                .trim();
+            const durSec = parseFloat(durStr) || 0.38;
+            clearTimeout(revealLayoutTimer);
+            revealLayoutTimer = setTimeout(() => {
+                revealLayoutTimer = 0;
+                layoutCanvasWaitFrames = 0;
+                void widget.offsetHeight;
+                layoutLive2D();
+            }, Math.min(900, Math.max(200, durSec * 1000 + 120)));
+        }
+    }
+    if (demoAvatarHidden) {
+        demoAvatarHidden.addEventListener('change', () => applyAvatarHidden(demoAvatarHidden.checked));
+    }
+    if (avatarRevealBtn) {
+        avatarRevealBtn.addEventListener('click', () => applyAvatarHidden(false));
+    }
+
+    /** Idle / Hover / 对话 之间布局插值时长（秒）；无过冲缓动，可略短 */
+    const MODEL_LAYOUT_ANIM_SEC = 0.3;
+
+    function adjustModelForIdle() {
+        if (!model || !app) return;
+        idleScale = getEffectiveIdleScale();
+        animateModel(idleScale, idleX, idleY, MODEL_LAYOUT_ANIM_SEC);
+    }
+
+    /** 布局校正时直接吸附，不用动画，避免与 ResizeObserver / 重置 叠成错误插值 */
+    function snapModelToLayout() {
+        if (!model || !app) return;
+        let targetScale;
+        let targetX;
+        let targetY;
+        if (state === 'chat') {
+            const m = demoModelScale / 100;
+            const w = Math.max(2, canvas.clientWidth);
+            const h = Math.max(2, canvas.clientHeight);
+            targetScale = idleScaleBase * m * 1.45;
+            targetX = w * 0.5;
+            targetY = h * 0.93;
+        } else {
+            idleScale = getEffectiveIdleScale();
+            targetScale = idleScale;
+            targetX = idleX;
+            targetY = idleY;
+        }
+        if (
+            Math.abs(model.x - targetX) < 0.4 &&
+            Math.abs(model.y - targetY) < 0.4 &&
+            Math.abs(model.scale.x - targetScale) < 0.002 &&
+            Math.abs(model.scale.y - targetScale) < 0.002
+        ) {
+            return;
+        }
+        animToken++;
+        model.scale.set(targetScale, targetScale);
+        model.x = targetX;
+        model.y = targetY;
+    }
+
+    /**
+     * 按画布 CSS 像素同步渲染。
+     * 注意：开启 resolution 时 app.screen 可能是「逻辑宽×DPR」，若用它算 scale 会把人物放大数倍，故缩放与坐标一律用 w/h（与传给 resize 一致）。
+     */
+    function layoutLive2D() {
+        if (!app || !model) return;
+        const rawW = canvas.clientWidth;
+        const rawH = canvas.clientHeight;
+        // 画布尚未参与布局或尺寸异常时不更新，避免 mw 极小导致 fit 爆炸
+        if (rawW < 40 || rawH < 40) {
+            if (!widget.classList.contains('avatar-hidden') && layoutCanvasWaitFrames < 180) {
+                layoutCanvasWaitFrames++;
+                scheduleLayoutLive2D();
+            }
+            return;
+        }
+        layoutCanvasWaitFrames = 0;
+        if (rawW > 1600 || rawH > 2000) return;
+        const w = Math.floor(rawW);
+        const h = Math.floor(rawH);
+        app.renderer.resize(w, h);
+        const layoutFp = w + ':' + h + ':' + state + ':' + demoModelScale;
+        if (layoutFp === lastLayoutFingerprint && intrinsicModelW > 4 && intrinsicModelH > 4) {
+            snapModelToLayout();
+            return;
+        }
+        if (!ensureIntrinsicModelBounds()) return;
+        const mw = intrinsicModelW;
+        const mh = intrinsicModelH;
+        const scaleX = w / mw;
+        const scaleY = h / mh;
+        const fit = Math.min(scaleX, scaleY);
+        /* 默认略放大；仍受「人物缩放」滑块与 Hover 倍率约束 */
+        idleScaleBase = fit * 0.91;
+        // 保险：单帧内数值异常时不写入（例如模型尚未就绪）
+        if (!Number.isFinite(idleScaleBase) || idleScaleBase > 8 || idleScaleBase < 0.001) return;
+        idleX = w * 0.5;
+        /* 待机/悬停：脚底对齐画布底（= 挂件底 = 视口底）；画布已含原社区栏高度，Hover 用 scaleWorst 防裁脚；社区栏 DOM 叠在脚上 */
+        const m = demoModelScale / 100;
+        const scaleWorst = idleScaleBase * m * HOVER_SCALE;
+        const halfH = mh * scaleWorst * 0.5;
+        const padBottom = 0;
+        let y = h - padBottom - halfH;
+        const padTop = 8;
+        const yMinFromTop = padTop + halfH;
+        if (y < yMinFromTop) y = yMinFromTop;
+        idleY = y;
+        lastLayoutFingerprint = layoutFp;
+        snapModelToLayout();
+    }
+
+    let animToken = 0;
+    /** cubic 减速，无过冲：缩放用过冲曲线会在终点附近超调，Live2D 纹理易糊、观感像形变 */
+    function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+    }
+
+    function animateModel(targetScale, targetX, targetY, duration) {
+        const token = ++animToken;
+        const startScale = model.scale.x;
+        const startX = model.x;
+        const startY = model.y;
+        const startTime = performance.now();
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const durationMs = (reduceMotion ? duration * 0.45 : duration) * 1000;
+
+        function tick() {
+            if (token !== animToken) return;
+            const elapsed = performance.now() - startTime;
+            const t = Math.min(elapsed / durationMs, 1);
+            const ease = easeOutCubic(t);
+            if (t >= 1) {
+                model.scale.set(targetScale);
+                model.x = targetX;
+                model.y = targetY;
+                return;
+            }
+            model.scale.set(startScale + (targetScale - startScale) * ease);
+            model.x = startX + (targetX - startX) * ease;
+            model.y = startY + (targetY - startY) * ease;
+            requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+    }
+
+    /* Hover：整块 #widget 监听 pointer，避免「菜单 → 画布」仍算 mouseleave 菜单而误收 Hover */
+    const HOVER_LEAVE_MS = 120;
+    widget.addEventListener('pointerenter', () => {
+        if (state === 'chat') return;
+        clearTimeout(hoverTimer);
+        setState('hover');
+    });
+    widget.addEventListener('pointerleave', (e) => {
+        if (state === 'chat') return;
+        const rt = e.relatedTarget;
+        if (rt && e.currentTarget.contains(rt)) return;
+        hoverTimer = setTimeout(() => setState('idle'), HOVER_LEAVE_MS);
+    });
+    hoverMenu.addEventListener('pointerenter', () => {
+        if (state === 'chat') return;
+        clearTimeout(hoverTimer);
+    });
+
+    hoverMenu.addEventListener('click', (e) => {
+        const btn = e.target.closest('.bubble-btn');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === 'greet' && model) model.motion('Idle', 1);
+        else if (action === 'poke' && model) model.motion('Tap@Body', 0);
+        else if (action === 'chat') setState('chat');
+    });
+
+    function updateHistoryBtn() {
+        const olderCount = Math.max(0, chatRounds.length - 1);
+        if (olderCount > 0) {
+            historyBtn.classList.add('is-visible');
+            historyBadge.textContent = olderCount > 99 ? '99+' : String(olderCount);
+            historyBtn.setAttribute('aria-label', '查看往期对话，共 ' + olderCount + ' 轮');
+        } else {
+            historyBtn.classList.remove('is-visible');
+            closeHistoryModal();
+        }
+        if (historyModal.classList.contains('is-open')) renderHistoryModal();
+    }
+
+    function renderHistoryModal() {
+        const older = chatRounds.slice(0, -1);
+        historyModalCount.textContent = older.length > 0 ? '（共 ' + older.length + ' 轮）' : '';
+        historyModalList.innerHTML = '';
+        if (older.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'history-modal__empty';
+            empty.textContent = '暂无往期对话';
+            historyModalList.appendChild(empty);
+            return;
+        }
+        older.forEach((r) => {
+            if (r.userText) {
+                const u = document.createElement('div');
+                u.className = 'msg-bubble msg-user';
+                u.textContent = r.userText;
+                historyModalList.appendChild(u);
+            }
+            const segs = Array.isArray(r.aiSegments) ? r.aiSegments : [];
+            if (segs.length === 0) {
+                const a = document.createElement('div');
+                a.className = 'msg-bubble msg-ai';
+                a.textContent = r.aiSegments === null ? '（本轮尚未完成）' : '（无文本回复）';
+                historyModalList.appendChild(a);
+            } else {
+                segs.forEach((seg) => {
+                    const a = document.createElement('div');
+                    a.className = 'msg-bubble msg-ai';
+                    a.textContent = seg;
+                    historyModalList.appendChild(a);
+                });
+            }
+        });
+        historyModalList.scrollTop = historyModalList.scrollHeight;
+    }
+
+    function openHistoryModal() {
+        if (chatRounds.length <= 1) return;
+        historyModal.hidden = false;
+        requestAnimationFrame(() => historyModal.classList.add('is-open'));
+        historyBtn.setAttribute('aria-expanded', 'true');
+        renderHistoryModal();
+    }
+    function closeHistoryModal() {
+        historyModal.classList.remove('is-open');
+        historyBtn.setAttribute('aria-expanded', 'false');
+        setTimeout(() => {
+            if (!historyModal.classList.contains('is-open')) historyModal.hidden = true;
+        }, 320);
+    }
+    function toggleHistoryModal() {
+        if (historyModal.classList.contains('is-open')) closeHistoryModal();
+        else openHistoryModal();
+    }
+
+    historyBtn.addEventListener('click', toggleHistoryModal);
+    historyModalClose.addEventListener('click', closeHistoryModal);
+
+    function renderChatView() {
+        chatCurrent.innerHTML = '';
+        updateHistoryBtn();
+
+        if (chatRounds.length === 0) {
+            if (welcomeShownInChat) {
+                const el = document.createElement('div');
+                el.className = 'msg-bubble msg-ai';
+                el.textContent = '你好呀！我是日和，有什么想聊的吗？✨';
+                chatCurrent.appendChild(el);
+            }
+            return;
+        }
+
+        const last = chatRounds[chatRounds.length - 1];
+
+        if (last.aiSegments === null) {
+            const typing = document.createElement('div');
+            typing.className = 'msg-bubble msg-typing';
+            typing.innerHTML = '<div class="dots"><span></span><span></span><span></span></div>';
+            chatCurrent.appendChild(typing);
+        } else {
+            (last.aiSegments || []).forEach((seg) => {
+                const a = document.createElement('div');
+                a.className = 'msg-bubble msg-ai';
+                a.textContent = seg;
+                chatCurrent.appendChild(a);
+            });
+        }
+        chatCurrent.scrollTop = chatCurrent.scrollHeight;
+    }
+
+    function enterChat() {
+        chatInput.focus();
+        if (chatRounds.length === 0) {
+            welcomeShownInChat = true;
+        }
+        renderChatView();
+        requestAnimationFrame(() => {
+            if (model) model.motion('Idle', 1);
+        });
+    }
+
+    function exitChat() {
+        stopLipSync();
+        closeHistoryModal();
+    }
+
+    chatClose.addEventListener('click', () => setState('idle'));
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        if (historyModal.classList.contains('is-open')) {
+            closeHistoryModal();
+            return;
+        }
+        if (state === 'chat') setState('idle');
+    });
+
+    function splitReplyIntoSegments(text) {
+        const s = text.trim();
+        if (!s) return [];
+        const chunks = s.split(/(?<=[。！？!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+        return chunks.length ? chunks : [s];
+    }
+
+    function startLipSync() {
+        if (!model) return;
+        lipSyncTimer = setInterval(() => {
+            const val = Math.random() * 0.65 + 0.25;
+            try {
+                model.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', val);
+            } catch (_) {}
+        }, 200);
+    }
+
+    function stopLipSync() {
+        clearInterval(lipSyncTimer);
+        lipSyncTimer = null;
+        clearTimeout(lipSyncStartTimer);
+        lipSyncStartTimer = 0;
+        clearTimeout(lipSyncStopTimer);
+        lipSyncStopTimer = 0;
+        try {
+            if (model) model.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', 0);
+        } catch (_) {}
+    }
+
+    async function sendToGemini(userText) {
+        conversationHistory.push({ role: 'user', parts: [{ text: userText }] });
+        const body = {
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: conversationHistory,
+        };
+        const res = await fetch(GEMINI_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const errText = await res.text().catch(() => res.statusText);
+            throw new Error('API ' + res.status + ': ' + errText);
+        }
+        const data = await res.json();
+        const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        conversationHistory.push({ role: 'model', parts: [{ text: raw }] });
+        return parseResponse(raw);
+    }
+
+    function parseResponse(raw) {
+        let emotion = 'neutral';
+        let text = raw;
+        const jsonMatch = raw.match(/\{[\s]*"emotion"[\s]*:[\s]*"(\w+)"[\s]*\}\s*$/);
+        if (jsonMatch) {
+            emotion = jsonMatch[1];
+            text = raw.slice(0, jsonMatch.index).trim();
+        }
+        if (!emotionMotionMap[emotion]) emotion = 'neutral';
+        return { text, emotion };
+    }
+
+    async function handleSend() {
+        const text = chatInput.value.trim();
+        if (!text || isSending) return;
+        isSending = true;
+        chatSend.disabled = true;
+        chatInput.value = '';
+
+        chatRounds.push({ userText: text, aiSegments: null });
+        renderChatView();
+        clearTimeout(lipSyncStartTimer);
+        lipSyncStartTimer = 0;
+        clearTimeout(lipSyncStopTimer);
+        lipSyncStopTimer = 0;
+        stopLipSync();
+        if (model) model.motion('Idle', 2);
+
+        try {
+            const { text: reply, emotion } = await sendToGemini(text);
+            const segments = splitReplyIntoSegments(reply);
+            chatRounds[chatRounds.length - 1].aiSegments = segments;
+            renderChatView();
+
+            const mapping = emotionMotionMap[emotion];
+            const playEmotion = () => {
+                if (model && mapping) model.motion(mapping.group, mapping.index);
+            };
+            requestAnimationFrame(() => requestAnimationFrame(playEmotion));
+
+            clearTimeout(lipSyncStartTimer);
+            lipSyncStartTimer = setTimeout(() => {
+                lipSyncStartTimer = 0;
+                startLipSync();
+            }, 260);
+
+            const staggerMs = Math.max(0, segments.length - 1) * 120;
+            const lipTailMs = 260 + staggerMs + reply.length * 40 + 420;
+            clearTimeout(lipSyncStopTimer);
+            lipSyncStopTimer = setTimeout(() => {
+                lipSyncStopTimer = 0;
+                stopLipSync();
+            }, lipTailMs);
+        } catch (err) {
+            clearTimeout(lipSyncStartTimer);
+            lipSyncStartTimer = 0;
+            clearTimeout(lipSyncStopTimer);
+            lipSyncStopTimer = 0;
+            stopLipSync();
+            chatRounds[chatRounds.length - 1].aiSegments = ['啊呀，出了点问题呢…再试试看？（' + err.message + '）'];
+            renderChatView();
+            if (model) model.motion('FlickDown', 0);
+            if (conversationHistory.length && conversationHistory[conversationHistory.length - 1].role === 'user') {
+                conversationHistory.pop();
+            }
+        }
+
+        isSending = false;
+        chatSend.disabled = false;
+        chatInput.focus();
+    }
+
+    chatSend.addEventListener('click', handleSend);
+    chatInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) handleSend();
+    });
+
+    /* ── 待机冒泡：开场 / 引导 / 填充 ── */
+    function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+    function showIdleToast(line) {
+        if (widget.classList.contains('avatar-hidden')) return;
+        idleToast.textContent = line;
+        idleToast.classList.add('visible');
+        if (model) model.motion('Idle', Math.random() > 0.5 ? 1 : 0);
+        clearTimeout(idleBubbleTimer);
+        idleBubbleTimer = setTimeout(() => {
+            idleToast.classList.remove('visible');
+        }, 5200);
+    }
+
+    function scheduleIdleChirp() {
+        if (state === 'chat') return;
+        const delay = 22000 + Math.random() * 28000;
+        setTimeout(() => {
+            if (state === 'chat') {
+                scheduleIdleChirp();
+                return;
+            }
+            if (widget.classList.contains('avatar-hidden')) {
+                scheduleIdleChirp();
+                return;
+            }
+            const firstKey = 'hiyori_session_welcome_done';
+            if (!sessionStorage.getItem(firstKey)) {
+                sessionStorage.setItem(firstKey, '1');
+                showIdleToast(pick(LINES_WELCOME));
+            } else {
+                const pool = Math.random() < 0.35 ? LINES_ENGAGEMENT : LINES_IDLE;
+                showIdleToast(pick(pool));
+            }
+            scheduleIdleChirp();
+        }, delay);
+    }
+
+    async function initLive2D() {
+        await new Promise((r) => setTimeout(r, 280));
+        const Live2DModel = PIXI.live2d?.Live2DModel;
+        if (!Live2DModel) {
+            console.error('Live2DModel not available');
+            return;
+        }
+        Live2DModel.registerTicker(PIXI.Ticker);
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        app = new PIXI.Application({
+            view: canvas,
+            transparent: true,
+            autoStart: true,
+            antialias: true,
+            resolution: dpr,
+        });
+
+        try {
+            model = await Live2DModel.from('runtime/hiyori_free_t08.model3.json');
+            invalidateIntrinsicModelBounds();
+            app.stage.addChild(model);
+            model.anchor.set(0.5, 0.5);
+            model.interactive = true;
+            model.roundPixels = true;
+
+            const runLayout = () => layoutLive2D();
+            requestAnimationFrame(() => {
+                requestAnimationFrame(runLayout);
+            });
+            if (typeof ResizeObserver !== 'undefined') {
+                const ro = new ResizeObserver(() => {
+                    scheduleLayoutLive2D();
+                });
+                ro.observe(canvas);
+                const canvasWrap = document.getElementById('canvas-wrap');
+                if (canvasWrap) ro.observe(canvasWrap);
+            }
+            window.addEventListener('resize', () => scheduleLayoutLive2D());
+
+            model.motion('Idle', 0);
+            scheduleIdleChirp();
+        } catch (err) {
+            console.error('模型加载失败:', err);
+        }
+    }
+
+    initLive2D();
+})();
+</script>
+</body>
+</html>

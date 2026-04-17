@@ -1,0 +1,6 @@
+viewer/config.js
+.DS_Store
+.env
+.env.*
+*.log
+Thumbs.db
